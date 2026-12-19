@@ -21,7 +21,9 @@
 #'   or a prepared `multiScaleR_data` object from [kernel_prep()]. When
 #'   supplied, `sigma`, `shape`, `kernel`, and `scale_vars` are taken from it.
 #'   A fitted object supplies the estimated scales. A prepared object supplies
-#'   the starting scales of [kernel_prep()]. Default: `NULL`.
+#'   the starting scales of [kernel_prep()]. Default: `NULL`. A Bayesian fit
+#'   from [multiScale_bayes()] is refused; to map it, pass a posterior scale
+#'   from [posterior_scales()] to `sigma`.
 #' @param shape Numeric vector of shape parameters for the exponential power
 #'   kernel (`kernel = "expow"`), one per optimized covariate. A hard-radius
 #'   covariate ignores its shape position. Ignored when `multiScaleR` is
@@ -43,7 +45,10 @@
 #'   `match_buffer = TRUE` and by hard-radius metrics. Default: `0.975`.
 #' @param fft Logical. If `TRUE` (default), smoothing uses fast Fourier
 #'   transform (FFT) convolution, which is much faster for large rasters and
-#'   wide kernels. Set `FALSE` for direct moving-window (focal) calculations.
+#'   wide kernels. One exception: with terra 1.9-50 or later, Gaussian kernel
+#'   means (without `match_buffer`) use [terra::focal()], which handles the
+#'   separable Gaussian window faster still and gives the same values. Set
+#'   `FALSE` for direct moving-window (focal) calculations of every covariate.
 #'   Both engines support kernel means and the declared surface and landscape
 #'   metrics, with the same support and missing-value rules.
 #' @param scale_center Logical. If `TRUE`, each smoothed layer is centered and
@@ -53,8 +58,9 @@
 #'   on standardized covariates, which is the default. Needs `multiScaleR`.
 #'   Default: `FALSE`.
 #' @param clamp Logical. If `TRUE`, standardized values are limited to the
-#'   range observed at the survey points (moved by `pct_mx`), which prevents
-#'   extrapolation beyond the fitted range. Active only when
+#'   range observed at the survey points at the fitted scales (moved by
+#'   `pct_mx`), which prevents extrapolation beyond the fitted range. Every
+#'   backend uses the covariate values in the final model. Active only when
 #'   `scale_center = TRUE`. Default: `FALSE`.
 #' @param pct_mx Numeric greater than -0.5 and no larger than 0.99. When
 #'   `clamp = TRUE`, each clamping limit moves outward by `pct_mx` times the
@@ -90,7 +96,11 @@
 #'   `list(season = "spring", effort = 2, surveyed = TRUE)`. Requires a
 #'   fitted object. Factor and character values must be fitted levels.
 #'   Omitted numeric predictors default to zero, and categorical predictors
-#'   need an explicit value. Unknown names and attempts to overwrite a
+#'   need an explicit value. For a `conditional_logit` fit, the `strata()`
+#'   choice-set ID defaults to the first fitted ID, and any other fitted ID
+#'   may be supplied. The ID does not change link or relative-score maps
+#'   from `terra::predict(..., reference = "zero")`. Unknown names and
+#'   attempts to overwrite a
 #'   spatial layer are errors. Use `offset_values` for variables that occur
 #'   only inside offsets.
 #' @param ... Reserved for deprecated arguments. Only `scale_opt`, a
@@ -175,6 +185,14 @@
 #' map, return `NA`. Weighted SQ over constant values returns zero, while the
 #' standardized higher moments stay undefined when the spread is zero. Use
 #' `fft = FALSE` mainly to confirm a result, because it can be much slower.
+#'
+#' The Gaussian kernel is the exception. Its square window is separable: each
+#' weight is the product of a row weight and a column weight. terra 1.9-50 and
+#' later evaluate such a window in [terra::focal()] as two one-dimensional
+#' passes, on several threads and block by block. That is faster than the FFT
+#' and needs less memory for large rasters, so `fft = TRUE` sends Gaussian
+#' kernel means there. The windows of the other kernels, and the circular
+#' `match_buffer` footprint, are not separable and keep the FFT.
 #'
 #' # Standardize and clamp for prediction
 #'
@@ -349,7 +367,8 @@ kernel_scale.raster <- function(raster_stack,
   validate_pct_mx(pct_mx)
 
   if(!is.null(multiScaleR)){
-    validate_multiScaleR_input(multiScaleR)
+    # A Bayesian fit gets a pointer to the Bayesian tools, not a class error.
+    validate_multiScaleR_input(multiScaleR, fn = "kernel_scale.raster")
   }
   buffer_radius <- NULL
   if (match_buffer) {
@@ -363,9 +382,27 @@ kernel_scale.raster <- function(raster_stack,
     buffer_radius <- multiScaleR$max_D
     validate_scalar_numeric(buffer_radius, "prepared max_D", positive = TRUE)
     validate_scalar_numeric(prepared$resolution, "prepared resolution", positive = TRUE)
-    if (!nzchar(terra::crs(raster_stack)) || isTRUE(terra::is.lonlat(raster_stack)) ||
-        !isTRUE(all.equal(terra::res(raster_stack), rep(prepared$resolution, 2L))))
-      stop("match_buffer requires projected square cells at the prepared resolution.", call. = FALSE)
+    # Check each requirement separately so the message names the one that
+    # failed. An empty CRS is the usual cause: sim_rast() output and the
+    # shipped example rasters carry none.
+    if (!nzchar(terra::crs(raster_stack)))
+      stop("match_buffer requires a projected coordinate reference system, but ",
+           "`raster_stack` has none (an empty CRS, as `sim_rast()` returns). ",
+           "Assign the projected CRS of the data before the call, for example ",
+           "terra::crs(r) <- \"EPSG:32617\" with the EPSG code of your projection, ",
+           "or terra::crs(r) <- \"local\" for planar coordinates in map units.",
+           call. = FALSE)
+    if (isTRUE(terra::is.lonlat(raster_stack)))
+      stop("match_buffer requires a projected coordinate reference system, but ",
+           "`raster_stack` uses longitude/latitude. Project it with ",
+           "terra::project() to the projected CRS used when the inputs were prepared.",
+           call. = FALSE)
+    if (!isTRUE(all.equal(terra::res(raster_stack), rep(prepared$resolution, 2L))))
+      stop(sprintf(paste0("match_buffer requires square cells at the prepared ",
+           "resolution (%s map units), but `raster_stack` has %s x %s cells. ",
+           "Use the raster resolution the inputs were prepared with."),
+           format(prepared$resolution), format(terra::res(raster_stack)[1L]),
+           format(terra::res(raster_stack)[2L])), call. = FALSE)
   }
   fixed_contract <- NULL
   if (include_fixed) {
@@ -566,70 +603,18 @@ kernel_scale.raster <- function(raster_stack,
   }
 
 
-  smooth_list <- wt_list <-  vector('list', length(sigma))
-  out <- rast(raster_stack[[1]])
+  smooth_list <- vector('list', length(sigma))
 
-  for(i in 1:length(sigma)){
-    # lyr <- covs[i]
+  for(i in seq_along(sigma)){
     lyr <- var[i]
-
-    if (match_buffer) {
-      smooth_list[[i]] <- .msr_kernel_raster_one(raster_stack[[lyr]], sigma[i],
-        shape[i], kernel, pct_wt, fft, na.rm, buffer_radius = buffer_radius)
-      next
-    }
-
-    mx <- kernel_dist(kernel = kernel,
-                      dimension = "1d",
-                      sigma = sigma[i],
-                      shape = shape[i],
-                      prob = pct_wt)
-
-    r_res <- res(raster_stack)[1]
-    focal_d <- ceiling(mx / r_res) * 2
-
-    if((focal_d %% 2) == 0) {
-      focal_d <- focal_d + 1
-    }
-
-    mat <- matrix(0, focal_d, focal_d)
-    r_wt <- rast(mat)
-    crs(r_wt) <- crs(raster_stack)
-    cntr_crd <- cellFromRowCol(r_wt, focal_d/2, focal_d/2)
-    cntr_crd <- xyFromCell(r_wt, ceiling(length(mat)/2))
-    cell_crds <- crds(r_wt)
-    r_wt[] <- rdist(cntr_crd, cell_crds)[1,] * r_res
-    r_wt[] <- scale_type_r(d = as.vector(r_wt),
-                           kernel = kernel,
-                           sigma = sigma[i],
-                           shape = shape[i],
-                           output = 'wts')
-
-
-    wt_mat <- as.matrix(r_wt, wide = T)
-
-    if(verbose){
+    if(verbose && !match_buffer){
       cat(paste0("\nSmoothing spatRaster ",i, " of ", length(sigma), ": ",lyr," at sigma = ",floor(sigma[i]),"\n"))
     }
-    if(isTRUE(fft)){
-      mat <- as.matrix(raster_stack[[lyr]], wide = T)
-
-      fft_mat <- fft_convolution(mat,
-                                 wt_mat,
-                                 fun = "mean",
-                                 na.rm = na.rm)
-      values(out) <- as.vector(fft_mat)
-
-      smooth_list[[i]] <- out
-    } else {
-      smooth_list[[i]] <- focal(raster_stack[[lyr]],
-                                w = wt_mat,
-                                fun = "mean",
-                                na.rm = na.rm,
-                                na.policy = "omit",
-                                expand = F)
-    }
-
+    # One kernel mean per layer, with the window and smoothing-engine rules
+    # shared with the scale_vars path (.msr_kernel_raster_one()). Without
+    # match_buffer, buffer_radius is NULL and the pct_wt window is used.
+    smooth_list[[i]] <- .msr_kernel_raster_one(raster_stack[[lyr]], sigma[i],
+      shape[i], kernel, pct_wt, fft, na.rm, buffer_radius = buffer_radius)
   }
   smooth_stack <- rast(smooth_list)
   names(smooth_stack) <- names(raster_stack)

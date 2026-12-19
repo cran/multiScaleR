@@ -359,11 +359,13 @@ and the field</a></li>
 points</a></li>
 <li><a href="#predict-at-new-locations-and-map-the-result" id="toc-predict-at-new-locations-and-map-the-result"><span class="toc-section-number">8</span> Predict at new locations and map the
 result</a></li>
-<li><a href="#current-restrictions" id="toc-current-restrictions"><span class="toc-section-number">9</span> Current restrictions</a></li>
-<li><a href="#quick-reference" id="toc-quick-reference"><span class="toc-section-number">10</span> Quick reference</a>
+<li><a href="#know-how-far-to-trust-the-intervals" id="toc-know-how-far-to-trust-the-intervals"><span class="toc-section-number">9</span> Know how far to trust the
+intervals</a></li>
+<li><a href="#current-restrictions" id="toc-current-restrictions"><span class="toc-section-number">10</span> Current restrictions</a></li>
+<li><a href="#quick-reference" id="toc-quick-reference"><span class="toc-section-number">11</span> Quick reference</a>
 <ul>
-<li><a href="#summary-of-key-functions" id="toc-summary-of-key-functions"><span class="toc-section-number">10.1</span> Summary of key functions</a></li>
-<li><a href="#see-also" id="toc-see-also"><span class="toc-section-number">10.2</span> See also</a></li>
+<li><a href="#summary-of-key-functions" id="toc-summary-of-key-functions"><span class="toc-section-number">11.1</span> Summary of key functions</a></li>
+<li><a href="#see-also" id="toc-see-also"><span class="toc-section-number">11.2</span> See also</a></li>
 </ul></li>
 </ul>
 </div>
@@ -381,7 +383,8 @@ pattern.</p>
 <p>You will simulate counts with a known scale of effect and a known
 field, fit the model with and without the field, read both sets of
 estimates, and predict at survey points, at new locations, and across a
-map. Read
+map. A simulation study then shows how often the intervals of field fits
+held the true values. Read
 <code>vignette(&quot;v01-quickstart&quot;, package = &quot;multiScaleR&quot;)</code> first.
 The field is fitted by <code>glmmTMB</code>, a package that
 <code>multiScaleR</code> suggests but does not install, and the code
@@ -557,7 +560,7 @@ coefficients, and the field</h1>
 <tr class="even">
 <td align="left">sigma, land2 (m)</td>
 <td align="right">500.0</td>
-<td align="right">587.77</td>
+<td align="right">587.76</td>
 <td align="right">39.89</td>
 <td align="right">501.35</td>
 <td align="right">57.18</td>
@@ -605,7 +608,10 @@ without a field overstates both landscape effects. It estimates that one
 standard deviation of <code>land2</code> multiplies the expected count
 by 2.69, where the truth is 2.01 and the field model gives 2.03. Because
 the field model no longer treats neighboring counts as independent, it
-also reports a larger standard error for every coefficient.</p>
+also reports a larger standard error for every coefficient. These
+standard errors hold sigma fixed at its estimate. “Know how far to trust
+the intervals” below reports how often such intervals contained the true
+values in simulations.</p>
 <div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="co"># The field parameters, back-transformed from the log scale</span></span>
 <span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a>field_par <span class="ot">&lt;-</span> <span class="fu">exp</span>(glmmTMB<span class="sc">::</span><span class="fu">getME</span>(fit_field<span class="sc">$</span>opt_mod, <span class="st">&quot;theta&quot;</span>))</span>
 <span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a><span class="fu">names</span>(field_par) <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="st">&quot;field SD (log scale)&quot;</span>, <span class="st">&quot;range (m)&quot;</span>)</span>
@@ -766,13 +772,56 @@ the landscape effect, and use the grid above when you want the best
 prediction for a place. Cells near the border lie outside the surveyed
 area, so read them with caution.</p>
 </div>
-<div id="current-restrictions" class="section level1" number="9">
-<h1><span class="header-section-number">9</span> Current
+<div id="know-how-far-to-trust-the-intervals" class="section level1" number="9">
+<h1><span class="header-section-number">9</span> Know how far to trust
+the intervals</h1>
+<p>The example above is a single data set, so it cannot show how often
+an interval misses. A simulation study fitted 1,200 data sets that
+reused this vignette’s 100 survey points and <code>land2</code> layer,
+with a true sigma of 500 m and an exponential field independent of the
+covariates. Six scenarios varied the response (counts or binary), the
+field’s range, and its SD. Each data set was fitted with the default
+<code>backend = &quot;refit&quot;</code>, once with the field and once without
+it.</p>
+<ul>
+<li><strong>Field fits locate sigma, but their Wald intervals are too
+narrow.</strong> The median estimate of sigma fell within 7 m of the
+true 500 m in every count scenario. A nominal 95% interval held the
+truth in 85% to 92% of data sets for sigma, 82% to 92% for the
+<code>land2</code> coefficient, and 70% to 92% for the intercept. Only
+the site coefficient, a covariate measured at each point, stayed near
+95%. Binary fits returned a sigma interval in only 319 of 400 data
+sets.</li>
+<li><strong>Leaving a needed field out is far worse.</strong> Fitted to
+the same counts without the field, sigma intervals held the truth in 33%
+to 69% of data sets and <code>land2</code> intervals in 24% to 61%.</li>
+<li><strong>A field does not protect a broad-scale kernel
+coefficient.</strong> A second simulation added an unmeasured driver
+that shared the landscape layer’s broad pattern. The field removed 72%
+to 75% of a smooth driver’s bias in the kernel coefficient when the true
+sigma was 25 m, but only 1% to 2% at 225 m, because a kernel mean at a
+broad scale is nearly as smooth as the driver. Comparing fits with and
+without the field does not reveal this. The smaller the change in the
+coefficient, the larger the share of the bias that remained (rank
+correlations of -0.96 and -0.95 in two sets of scenarios).</li>
+</ul>
+<blockquote>
+<p><strong>What this means for your study.</strong> Fit the field when
+neighboring residuals are alike, and read its Wald intervals as somewhat
+too narrow, most of all for the intercept. Do not read a coefficient
+that barely moves when the field is added as evidence that the field
+removed confounding, especially for a layer with a broad scale of
+effect. With binary data, read the warnings and
+<code>diagnostics(fit)</code> before you trust any interval.</p>
+</blockquote>
+</div>
+<div id="current-restrictions" class="section level1" number="10">
+<h1><span class="header-section-number">10</span> Current
 restrictions</h1>
 <p>Support for spatial fields is experimental. The package checks that
-its predictions match those of <code>glmmTMB</code>. It has not yet
-evaluated how well scales of effect are recovered, or whether intervals
-reach their nominal coverage, when a field is present.</p>
+its predictions match those of <code>glmmTMB</code>. The simulations in
+the previous section measured how well field fits recover sigma and how
+often their Wald intervals hold the truth, for one design each.</p>
 <table>
 <colgroup>
 <col width="14%" />
@@ -817,10 +866,10 @@ a projected CRS</td>
 <tr class="odd">
 <td align="left">Uncertainty</td>
 <td align="left">Sigma standard errors and intervals from
-<code>summary()</code>. Standard errors for predictions, with scales
-held fixed</td>
-<td align="left">Confidence limits and joint uncertainty from
-<code>predict()</code></td>
+<code>summary()</code>, with Wald coverage measured in one simulated
+design. Standard errors for predictions, with scales held fixed</td>
+<td align="left">Coverage of profile limits. Confidence limits and joint
+uncertainty from <code>predict()</code></td>
 </tr>
 <tr class="even">
 <td align="left">Held-out evaluation</td>
@@ -837,8 +886,8 @@ one location in the same fold. See <code>?cross_validate_field</code>
 and
 <code>vignette(&quot;v08-cross-validation&quot;, package = &quot;multiScaleR&quot;)</code>.</p>
 </div>
-<div id="quick-reference" class="section level1" number="10">
-<h1><span class="header-section-number">10</span> Quick reference</h1>
+<div id="quick-reference" class="section level1" number="11">
+<h1><span class="header-section-number">11</span> Quick reference</h1>
 <div class="sourceCode" id="cb10"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a><span class="co"># 1. Prepare kernel inputs and fit a baseline model without a field</span></span>
 <span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a>inputs <span class="ot">&lt;-</span> <span class="fu">kernel_prep</span>(<span class="at">pts =</span> pts, <span class="at">raster_stack =</span> land_rast, <span class="at">max_D =</span> <span class="dv">1700</span>,</span>
 <span id="cb10-3"><a href="#cb10-3" tabindex="-1"></a>                      <span class="at">kernel =</span> <span class="st">&quot;gaussian&quot;</span>, <span class="at">bin =</span> <span class="cn">TRUE</span>)</span>
@@ -873,8 +922,8 @@ and
 <span id="cb10-32"><a href="#cb10-32" tabindex="-1"></a>  <span class="at">scale_center =</span> <span class="cn">TRUE</span>, <span class="at">match_buffer =</span> <span class="cn">TRUE</span>, <span class="at">clamp =</span> <span class="cn">TRUE</span>,</span>
 <span id="cb10-33"><a href="#cb10-33" tabindex="-1"></a>  <span class="at">site_values =</span> <span class="fu">list</span>(<span class="at">site =</span> <span class="dv">0</span>, <span class="at">pos =</span> <span class="fu">as.character</span>(df<span class="sc">$</span>pos[<span class="dv">1</span>]), <span class="at">grp =</span> <span class="st">&quot;all&quot;</span>))</span>
 <span id="cb10-34"><a href="#cb10-34" tabindex="-1"></a>map_zero <span class="ot">&lt;-</span> <span class="fu">predict</span>(fit_field, layers, <span class="at">re.form =</span> <span class="cn">NA</span>)</span></code></pre></div>
-<div id="summary-of-key-functions" class="section level2" number="10.1">
-<h2><span class="header-section-number">10.1</span> Summary of key
+<div id="summary-of-key-functions" class="section level2" number="11.1">
+<h2><span class="header-section-number">11.1</span> Summary of key
 functions</h2>
 <table>
 <colgroup>
@@ -925,8 +974,8 @@ a field</td>
 </tbody>
 </table>
 </div>
-<div id="see-also" class="section level2" number="10.2">
-<h2><span class="header-section-number">10.2</span> See also</h2>
+<div id="see-also" class="section level2" number="11.2">
+<h2><span class="header-section-number">11.2</span> See also</h2>
 <ul>
 <li><strong><code>vignette(&quot;v01-quickstart&quot;, package = &quot;multiScaleR&quot;)</code></strong>,
 the core workflow and how to read a fitted model.</li>

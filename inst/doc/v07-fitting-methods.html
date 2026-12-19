@@ -694,7 +694,9 @@ models</td>
 </tr>
 <tr class="odd">
 <td align="left">Uncertainty from <code>predict()</code></td>
-<td align="left">Conditional standard errors</td>
+<td align="left">Conditional standard errors when the model class’s own
+<code>predict()</code> gives them (not <code>pscl</code>,
+<code>gls</code>, or <code>spaMM</code> fits)</td>
 <td align="left">Conditional or joint standard errors and confidence
 intervals</td>
 <td align="left">Conditional standard errors</td>
@@ -846,7 +848,7 @@ estimates</h2>
 <span id="cb3-3"><a href="#cb3-3" tabindex="-1"></a><span class="fu">round</span>(<span class="fu">c</span>(<span class="at">refit =</span> time_refit[[<span class="st">&quot;elapsed&quot;</span>]],</span>
 <span id="cb3-4"><a href="#cb3-4" tabindex="-1"></a>        <span class="at">profile_glm =</span> time_profile[[<span class="st">&quot;elapsed&quot;</span>]]), <span class="dv">2</span>)</span>
 <span id="cb3-5"><a href="#cb3-5" tabindex="-1"></a><span class="co">#&gt;       refit profile_glm </span></span>
-<span id="cb3-6"><a href="#cb3-6" tabindex="-1"></a><span class="co">#&gt;        0.17        0.26</span></span></code></pre></div>
+<span id="cb3-6"><a href="#cb3-6" tabindex="-1"></a><span class="co">#&gt;        0.16        0.13</span></span></code></pre></div>
 <p><strong>How to read the output:</strong> Both backends maximize the
 same likelihood for this model, so the sigma estimates and standard
 errors agree to the first decimal place. For <code>land1</code> both
@@ -1091,7 +1093,12 @@ formula with <code>offset()</code></td>
 example when a scale sits at a search bound or when a Poisson model fits
 negative binomial data equally well.
 <code>diagnostics(fit)$profile_glm$reasons</code> gives the reason, and
-conditional standard errors remain available</td>
+conditional standard errors remain available. Each scale keeps its own
+standard error unless that scale fails a check. When a scale at a search
+bound is the only failed check, joint intervals from either backend hold
+that scale fixed at the bound, and
+<code>diagnostics(fit)$profile_glm$joint_conditional_on</code> names
+it</td>
 </tr>
 <tr class="even">
 <td align="left"><code>conditional_logit</code></td>
@@ -1112,8 +1119,12 @@ knots, and predictions cannot recover the original units</td>
 <td align="left"><code>joint_mixed</code></td>
 <td align="left">Needs the optional packages <code>RTMB</code>,
 <code>TMB</code>, and <code>glmmTMB</code>, a Gaussian or exponential
-kernel, and a <code>glmmTMB</code> model. Reports sigma with no standard
-error, and conditional prediction standard errors only</td>
+kernel, and a <code>glmmTMB</code> model. Reports sigma with a Wald
+standard error and interval for each scale that passes its checks. In
+simulations its 95% Wald intervals held the true sigma in 77% to 97% of
+data sets. Profile-likelihood limits from
+<code>summary(fit, profile = TRUE)</code> held it in 89% to 96%.
+Prediction standard errors are conditional only</td>
 </tr>
 <tr class="odd">
 <td align="left">All backends except <code>refit</code></td>

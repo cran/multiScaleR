@@ -34,7 +34,9 @@
     }
   }
   if (length(vars) > 0) {
-    return(vars)
+    # A variable shared by two linear predictors (for example the count and
+    # zero parts of pscl::zeroinfl()) is one data column and takes one scale.
+    return(unique(vars))
   }
 
   formula <- try(stats::formula(model), silent = TRUE)
@@ -138,6 +140,10 @@
     get_data(model, ...),
     error = function(e) NULL
   ))
+  # A call whose data argument names an object that no longer exists can make
+  # data recovery return whatever that name now refers to, for example the
+  # utils::data() function. Only a data frame is model data.
+  if (!is.null(dat) && !is.data.frame(dat)) dat <- NULL
   # Some insight/survival combinations rename a saved conditional-logistic
   # response to `x`. Reconstruct its original name from the retained frame
   # before accepting data that cannot be used to refit the model.
@@ -150,17 +156,116 @@
       is.symbol(response[[length(response)]])
     required <- all.vars(formula)
     if (direct_response && (is.null(dat) || !all(required %in% names(dat)))) {
-      recovered <- extract_model_data(model)
+      # A recovery attempt; failure keeps the data found above.
+      recovered <- suppressWarnings(extract_model_data(model))
       if (!is.null(recovered) && all(required %in% names(recovered))) {
         dat <- recovered
       }
     }
   }
+  .msr_fitted_kernel_data(model, .msr_complete_training_data(model, dat))
+}
+
+
+# Models built by the analytic backends (.msr_profile_conditional_model())
+# keep the starting model's call, so the data recovered through that call
+# hold the kernel covariates at the kernel_prep() starting sigma. Replace those
+# columns with the values the model was fitted to, matched by row name, or by
+# position when the recovered rows are the model rows under other names.
+# Rows that cannot be aligned give NULL, so callers fall back to the model
+# frame instead of silently using the starting values.
+.msr_fitted_kernel_data <- function(model, dat) {
+  kernel <- attr(model, "msr_kernel_data", exact = TRUE)
+  # Fits saved before these values were stored (multiScaleR 1.2.0 and
+  # earlier): their retained model frame holds the fitted values of every
+  # covariate that enters the formula by name. Other numeric columns of the
+  # frame equal the recovered data, so replacing them changes nothing.
+  if (is.null(kernel) && inherits(model, "msr_conditional_glm") &&
+      is.data.frame(model$model) && is.data.frame(dat)) {
+    plain <- vapply(model$model, function(v) is.numeric(v) && is.null(dim(v)), logical(1))
+    kernel <- model$model[intersect(names(model$model)[plain], names(dat))]
+  }
+  if (!is.data.frame(kernel) || !ncol(kernel) || !is.data.frame(dat)) return(dat)
+  rows <- match(row.names(dat), row.names(kernel))
+  if (anyNA(rows)) {
+    if (nrow(dat) != nrow(kernel)) return(NULL)
+    rows <- seq_len(nrow(dat))
+  }
+  dat[names(kernel)] <- kernel[rows, , drop = FALSE]
   dat
 }
 
 
-.refit_from_call <- function(model, data) {
+# Raw formula inputs of a native (non-unmarked) model: response, predictors,
+# strata and offset inputs. Used to decide which training columns a refitted
+# model must keep so that effect curves and maps can rebuild its predictors.
+.msr_raw_formula_variables <- function(model) {
+  vars <- tryCatch(all.vars(stats::formula(model)), error = function(e) character())
+  call <- tryCatch(stats::getCall(model), error = function(e) NULL)
+  # Some fitters drop special terms from the stored formula (survival moves
+  # cluster(id) out of it), but a refit replays the call's own formula.
+  call_formula <- if (is.call(call)) call$formula else NULL
+  if (inherits(call_formula, "formula") ||
+      (is.call(call_formula) && identical(call_formula[[1L]], as.name("~"))))
+    vars <- c(vars, all.vars(call_formula))
+  # Arguments that model.frame() evaluates in the data, including survival's
+  # cluster(id), which coxph() rewrites from the formula into `cluster = id`.
+  if (is.call(call))
+    for (arg in c("offset", "weights", "subset", "cluster", "id", "istate"))
+      if (!is.null(call[[arg]])) vars <- c(vars, all.vars(call[[arg]]))
+  unique(vars)
+}
+
+
+# Add retained raw training columns to recovered model data. A refitted
+# model's call names internal data (for example `data = data`), and some
+# classes keep only evaluated expressions such as cos(ta_), so a few raw
+# inputs can be unrecoverable from the model itself. multiScaleR stores only
+# those columns (see .msr_retain_training_data()) and restores them here,
+# matched by row name.
+.msr_complete_training_data <- function(model, dat) {
+  stored <- attr(model, "msr_training_data", exact = TRUE)
+  if (!is.data.frame(stored) || !ncol(stored)) return(dat)
+  if (is.null(dat)) return(stored)
+  extra <- setdiff(names(stored), names(dat))
+  if (!length(extra)) return(dat)
+  rows <- match(row.names(dat), row.names(stored))
+  if (anyNA(rows)) {
+    if (nrow(dat) != nrow(stored)) return(dat)
+    rows <- seq_len(nrow(dat))
+  }
+  dat[extra] <- stored[rows, extra, drop = FALSE]
+  dat
+}
+
+
+# Keep the raw training columns a refitted native model cannot return. Nothing
+# is stored when model data recovery already finds every raw formula input,
+# so ordinary lm/glm/mixed-model fits are unchanged. A model with no
+# recoverable data (for example nlme::gls, whose call names internal data)
+# keeps the whole training data frame.
+.msr_retain_training_data <- function(model, data) {
+  analysis <- .analysis_model(model)
+  if (!is.data.frame(data) || !is.list(analysis) ||
+      methods::is(analysis, "unmarkedFit")) return(model)
+  recovered <- suppressWarnings(.model_data(analysis))
+  keep <- if (is.null(recovered)) names(data) else
+    setdiff(intersect(.msr_raw_formula_variables(analysis), names(data)),
+            names(recovered))
+  if (!length(keep)) return(model)
+  attr(analysis, "msr_training_data") <- data[, keep, drop = FALSE]
+  if (.has_nested_analysis_model(model)) {
+    model$model <- analysis
+    return(model)
+  }
+  analysis
+}
+
+
+# `new_formula`, when given, replaces the call's formula, as
+# update(formula. = ) does; .msr_joint_offset_model() uses it.
+.refit_from_call <- function(model, data, replay_environment = NULL,
+                             new_formula = NULL) {
   refit_call <- try(stats::getCall(model), silent = TRUE)
   if (inherits(refit_call, "try-error") || is.null(refit_call)) {
     refit_call <- model$call
@@ -170,9 +275,10 @@
     stop("The model does not contain a reusable fitting call.", call. = FALSE)
   }
 
-  if (!is.null(refit_call$data)) {
-    refit_call$data <- quote(data)
-  }
+  # Bind the new data as `data` even when the call has no data argument, as
+  # update() does. A call replayed without it would refit the original
+  # variables at every candidate scale.
+  refit_call$data <- quote(data)
 
   fit_fun <- refit_call[[1]]
   if (is.symbol(fit_fun)) {
@@ -192,37 +298,133 @@
     }
   }
 
-  replay_environment <- parent.frame()
-  if (identical(class(model)[1L], "glmmTMB")) {
-    # A reusable native call can contain locally bound family/start/map/control
-    # objects. Resolve them where the retained formula was created, while the
-    # replacement data argument remains bound explicitly for this refit.
-    replay_environment <- environment(stats::formula(model))
-    if (!is.environment(replay_environment))
-      stop("Native glmmTMB refitting requires its retained formula environment.", call. = FALSE)
+  if (!is.environment(replay_environment)) {
+    replay_environment <- parent.frame()
+    if (identical(class(model)[1L], "glmmTMB")) {
+      # A reusable native call can contain locally bound family/start/map/control
+      # objects. Resolve them where the retained formula was created, while the
+      # replacement data argument remains bound explicitly for this refit.
+      replay_environment <- environment(stats::formula(model))
+      if (!is.environment(replay_environment))
+        stop("Native glmmTMB refitting requires its retained formula environment.", call. = FALSE)
+    }
+  }
+  if (is.null(new_formula)) {
+    refit_call <- .msr_fill_call_formula(refit_call, model, replay_environment)
+  } else {
+    refit_call$formula <- new_formula
   }
   eval(refit_call, envir = list(data = data), enclos = replay_environment)
 }
 
 
-.update_model_data <- function(model, data) {
-  refit <- try(stats::update(model, data = data), silent = TRUE)
-  if (!inherits(refit, "try-error")) {
-    return(refit)
+# A formula given to the fitting function in a variable or an expression is
+# stored in the call as that name or expression. glm(formula, ...) inside a
+# helper whose argument is `formula` stores `formula = formula`. Where the
+# call is replayed, the name can find nothing (the helper's frame is gone), a
+# function (stats::formula()), or a different formula of the same name.
+# Replay such calls with the model's own formula, the value the argument had
+# when the model was fitted. A formula written in the call replays as it is.
+.msr_fill_call_formula <- function(call, model, env) {
+  given <- call$formula
+  if (is.null(given) || inherits(given, "formula") ||
+      (is.call(given) && identical(given[[1L]], as.name("~"))))
+    return(call)
+  form <- tryCatch(stats::formula(model), error = function(e) NULL)
+  if (!inherits(form, "formula")) return(call)
+  if (!is.environment(environment(form))) environment(form) <- env
+  call$formula <- form
+  call
+}
+
+
+# The environment in which a model's call was evaluated: the workspace for a
+# model fitted at top level, or the frame of the function that fitted it
+# (including lapply()). The model's formula keeps that environment. Returns
+# NULL for glmmTMB fits, for calls without a data argument, and for models
+# fitted by package code, which are refitted through update() first.
+.msr_call_environment <- function(model) {
+  if (identical(class(model)[1L], "glmmTMB")) return(NULL)
+  call <- tryCatch(stats::getCall(model), error = function(e) NULL)
+  if (!is.call(call) || is.null(call$data)) return(NULL)
+  env <- tryCatch(environment(stats::formula(model)), error = function(e) NULL)
+  if (!is.environment(env) || isNamespace(env) ||
+      identical(env, baseenv()) || identical(env, emptyenv()))
+    return(NULL)
+  env
+}
+
+
+# Refit `model` to `data`, optionally with a replacement formula (whose
+# environment should be the model's own; see .msr_joint_offset_model()).
+# Local names here stay clear of `formula`: the fallback replay below looks
+# up the call's names in this frame.
+.update_model_data <- function(model, data, new_formula = NULL) {
+  # Replay the model's call where the model was fitted, with the new data
+  # bound explicitly as `data`. update() evaluates the call in this
+  # function's frame, whose names run through the package namespace, its
+  # imports, and base before they reach the workspace. A workspace object
+  # with the name of a base or imported function then loses to it (`nAGQ = q`
+  # finds base::q()), and a model fitted inside a function cannot see the
+  # local objects its call names.
+  call_env <- .msr_call_environment(model)
+  replay_error <- NULL
+  if (!is.null(call_env)) {
+    replayed <- try(.refit_from_call(model, data, replay_environment = call_env,
+                                     new_formula = new_formula),
+                    silent = TRUE)
+    if (!inherits(replayed, "try-error")) return(replayed)
+    replay_error <- conditionMessage(attr(replayed, "condition"))
   }
 
-  call_refit <- try(.refit_from_call(model, data), silent = TRUE)
+  # lme4's update() method evaluates the call in the formula environment and
+  # in the outermost frame before this one. `data` there is the user's own
+  # object (or utils::data()), never the new data, so a workspace data frame
+  # named `data` would refit the original covariates at every candidate
+  # scale. The replay below binds the new data instead.
+  update_error <- NULL
+  if (!inherits(model, "merMod")) {
+    refit <- try(if (is.null(new_formula)) stats::update(model, data = data) else
+                   stats::update(model, formula. = new_formula, data = data),
+                 silent = TRUE)
+    if (!inherits(refit, "try-error")) return(refit)
+    update_error <- conditionMessage(attr(refit, "condition"))
+  }
+
+  call_refit <- try(.refit_from_call(model, data, new_formula = new_formula),
+                    silent = TRUE)
   if (!inherits(call_refit, "try-error")) {
     if (identical(class(model)[1L], "glmmTMB"))
       attr(call_refit, "msr_refit_call") <- list(
         evaluation_scope = "retained_native_formula_environment",
-        initial_update_error = conditionMessage(attr(refit, "condition")))
+        initial_update_error = update_error)
     return(call_refit)
   }
 
-  stop(conditionMessage(attr(refit, "condition")), call. = FALSE)
+  # Report the first failure: the replay where the model was fitted, when
+  # there was one, is the refit that should have worked.
+  stop(c(replay_error, update_error,
+         conditionMessage(attr(call_refit, "condition")))[1L], call. = FALSE)
 }
 
+
+# TRUE when an unmarked fit came from an unmarked fitting function that has an
+# `se` argument (occu(), pcount(), gdistremoval(), and most others). A fit
+# from a user wrapper or a function without `se` returns FALSE.
+.msr_unmarked_accepts_se <- function(model) {
+  fun <- tryCatch(model@call[[1L]], error = function(e) NULL)
+  # Accept both `pcount(...)` and `unmarked::pcount(...)` calls.
+  if (is.call(fun) && length(fun) == 3L &&
+      as.character(fun[[1L]]) %in% c("::", ":::") &&
+      identical(as.character(fun[[2L]]), "unmarked"))
+    fun <- fun[[3L]]
+  if (!is.name(fun)) return(FALSE)
+  ns <- asNamespace("unmarked")
+  name <- as.character(fun)
+  if (!exists(name, envir = ns, inherits = FALSE)) return(FALSE)
+  fitter <- get(name, envir = ns, inherits = FALSE)
+  is.function(fitter) && "se" %in% names(formals(fitter))
+}
 
 .refit_model <- function(model, data, opt_context) {
   if (!is.null(opt_context$refit_fn)) {
@@ -236,6 +438,14 @@
   }
 
   if (identical(opt_context$mod_class, "unmarked")) {
+    # A scalar objective evaluation needs only the log-likelihood. unmarked
+    # computes its coefficient Hessian after the optimizer has converged, so
+    # se = FALSE returns the same estimates and log-likelihood and skips that
+    # step (about a quarter of the refit time for N-mixture and
+    # distance-removal fits). A returned model, including the final refit at
+    # the selected scales, keeps the original model's se setting.
+    if (isFALSE(opt_context$return_model) && .msr_unmarked_accepts_se(model))
+      return(unmarked::update(model, data = data, se = FALSE))
     return(unmarked::update(model, data = data))
   }
 
@@ -245,6 +455,33 @@
   }
 
   .update_model_data(model, data = data)
+}
+
+
+# TRUE for refit errors that mean the fitting call cannot be evaluated at all,
+# rather than a numerical failure at one candidate scale. Besides names that
+# cannot be found, this covers a name that finds only a function of the same
+# name, which R reports as an error about a closure or about a comparison
+# that "is possible only for atomic and list types" (`nAGQ = q` without the
+# user's `q` finds base::q()).
+.msr_lookup_error <- function(message) {
+  is.character(message) && length(message) == 1L && !is.na(message) &&
+    grepl(paste0("object '.*' not found|could not find function|",
+                 "argument \".*\" is missing|type '(closure|builtin|special)'|",
+                 "only for atomic and list types"),
+          message)
+}
+
+
+# Advice appended to a refit error when the fitting call names an object that
+# cannot be found. Shared by kernel_scale_fn() and the parallel worker check
+# (.msr_check_worker_probe()), so both give the same remedy.
+.msr_lookup_error_hint <- function() {
+  paste0(" The model's fitting call names an object that multiScaleR cannot ",
+         "find when it refits the model, or finds only as a function of the ",
+         "same name, such as q() or formula(). Keep every model variable in ",
+         "the `data` argument, and pass other inputs (family, start values, ",
+         "offsets) as values or data columns rather than local objects.")
 }
 
 
@@ -346,9 +583,33 @@
   opt_vars <- .msr_optimized_scale_vars(scale_vars)
   param_covariates <- if (is.null(opt_vars)) covs else covs[covs %in% opt_vars$covariate]
 
-  if (length(binned_covs) == length(target_covs) && length(target_covs) > 0) {
+  # Weighted surface moments with linearly binned power sums also skip the
+  # per-cell loop (see `.msr_build_surface_bins()`). Their rows are matched by
+  # point ID, so subsets and reorderings stay aligned; points that cannot be
+  # matched fall back to the exact per-cell evaluation.
+  surface_binned <- opt_context$surface_binned
+  surface_covs <- character(0)
+  surface_rows <- NULL
+  if (!is.null(surface_binned) && !is.null(scale_vars)) {
+    candidates <- intersect(setdiff(target_covs, binned_covs),
+                            intersect(surface_binned$covariates, param_covariates))
+    if (length(candidates)) {
+      ids <- if (!is.null(d_list)) names(d_list) else NULL
+      surface_rows <- if (is.null(ids) && !is.null(eval_idx)) {
+        if (all(eval_idx <= surface_binned$n_points)) eval_idx else NULL
+      } else {
+        .msr_surface_bin_rows(surface_binned, ids, n_ind)
+      }
+      if (!is.null(surface_rows)) surface_covs <- candidates
+    }
+  }
+  fill_surface <- function() .msr_binned_surface_metrics(surface_binned,
+    surface_covs, param_covariates, sigma, shape, kernel, surface_rows)
+  fast_covs <- c(binned_covs, surface_covs)
+
+  if (length(fast_covs) == length(target_covs) && length(target_covs) > 0) {
     # Every requested covariate has a binned summary: pure fast path.
-    cov.w[, binned_covs] <- .msr_binned_kernel_means(
+    if (length(binned_covs)) cov.w[, binned_covs] <- .msr_binned_kernel_means(
       binned = binned,
       covs = binned_covs,
       param_covariates = param_covariates,
@@ -357,6 +618,7 @@
       kernel = kernel,
       eval_idx = eval_idx
     )
+    if (length(surface_covs)) cov.w[, surface_covs] <- fill_surface()
   } else {
     if (is.null(d_list) || is.null(cov_df)) {
       stop(
@@ -369,7 +631,7 @@
     # transforms here, retaining their requested order and parameter mapping.
     # Legacy inputs without scale_vars keep their existing exact path.
     exact_covs <- if (is.null(scale_vars)) target_covs else
-      setdiff(target_covs, binned_covs)
+      setdiff(target_covs, fast_covs)
     exact_params <- if (is.null(scale_vars)) exact_covs else
       exact_covs[exact_covs %in% param_covariates]
     sig_idx <- match(exact_params, covs)
@@ -424,6 +686,7 @@
         eval_idx = eval_idx
       )
     }
+    if (length(surface_covs)) cov.w[, surface_covs] <- fill_surface()
   }
 
   cov.w
@@ -530,6 +793,11 @@ kernel_scale_fn <- function(par,
   } else {
     scl_df <- scale(cov.w)
   }
+  # The zero-effect check (.msr_refit_zero_effect()) refits the model with a
+  # covariate set to zero after scaling, which removes every term that depends
+  # on it. .msr_zero_effect_ok() confirms that first.
+  zero_covs <- intersect(opt_context$zero_covariates, colnames(scl_df))
+  if (length(zero_covs)) scl_df[, zero_covs] <- 0
   refit_error <- NULL
 
   if(mod_class == 'unmarked'){
@@ -569,7 +837,12 @@ kernel_scale_fn <- function(par,
   }
 
   if (is.null(mod_u)) {
-    if (is.null(mod_return)) {
+    # The pre-search probe in multiScale_optim() stops at once when the call
+    # cannot be replayed at all (a name it uses cannot be found), instead of
+    # letting every candidate fail and reporting it after the whole search.
+    probe_failure <- isTRUE(opt_context$stop_on_lookup_error) &&
+      .msr_lookup_error(refit_error)
+    if (is.null(mod_return) && !probe_failure) {
       return(1e6^10)
     }
 
@@ -577,7 +850,8 @@ kernel_scale_fn <- function(par,
       paste0(
         "Failed to refit the model with the optimized covariates. ",
         "Make sure the fitted model can be updated with a modified data argument. ",
-        "Original error: ", refit_error
+        "Original error: ", refit_error,
+        if (.msr_lookup_error(refit_error)) .msr_lookup_error_hint()
       ),
       call. = FALSE
     )
@@ -610,6 +884,14 @@ kernel_scale_fn <- function(par,
     analysis <- .analysis_model(mod_u)
     if (mod_class != "unmarked" && is.null(opt_context$refit_fn) &&
         inherits(analysis, "coxph")) {
+      # A Cox fit made without model = TRUE rebuilds its model frame from its
+      # call when it predicts, and that call names this function's local data.
+      # Keep the training frame now, as model = TRUE would have.
+      if (is.null(analysis$model)) {
+        frame <- tryCatch(stats::model.frame(analysis, data = dat),
+                          error = function(e) NULL)
+        if (is.data.frame(frame)) analysis$model <- frame
+      }
       # The final raw training rows are still available here. Freeze any
       # original fixed recipes before the native call's local binding expires.
       repaired <- .msr_native_fixed_metadata(analysis, training = dat)
@@ -620,6 +902,10 @@ kernel_scale_fn <- function(par,
         training = dat), error = function(e) repaired)
       if (.has_nested_analysis_model(mod_u)) mod_u$model <- repaired else mod_u <- repaired
     }
+    # The returned model's call names this function's local `dat`. Keep any
+    # raw training columns that post-fit tools cannot otherwise recover.
+    if (mod_class != "unmarked" && is.null(opt_context$refit_fn))
+      mod_u <- .msr_retain_training_data(mod_u, dat)
     obj <- list(mod = mod_u,
                 scl_params = list(mean = attr(scl_df, "scaled:center"),
                                   sd = attr(scl_df, "scaled:scale")))
@@ -668,7 +954,8 @@ build_opt_context <- function(fitted_mod,
                               resolution = NULL,
                               n_cols = NULL,
                               binned = NULL,
-                              d_list = NULL) {
+                              d_list = NULL,
+                              surface_binned = NULL) {
   mod <- fitted_mod
   analysis_mod <- .analysis_model(mod)
   .msr_gdr_native_guard(analysis_mod)
@@ -693,18 +980,47 @@ build_opt_context <- function(fitted_mod,
     mod_vars <- .model_predictors(analysis_mod)
     dat <- .model_data(analysis_mod, effects = 'all')
     if(is.null(dat)){
-      dat <- extract_model_data(mod)
+      # A NULL result stops below with the remedy, so the extractor's own
+      # warning would only repeat the failure.
+      dat <- suppressWarnings(extract_model_data(mod))
     }
   }
+
+  if (mod_class != "unmarked" && !is.null(dat))
+    dat <- .msr_add_call_data_columns(analysis_mod, dat)
 
   if(is.null(dat)){
     stop(
       paste0(
         "Could not recover the original model data needed to refit the model during optimization. ",
-        "Refit the model with an explicit `data = ...` argument and try again."
+        "Refit the model with an explicit `data = ...` argument and try again.",
+        if (inherits(analysis_mod, "coxph"))
+          " For survival::clogit(), survival::coxph(), and amt::fit_clogit() or fit_issf() fits, also set `model = TRUE` so the fit keeps its data."
       ),
       call. = FALSE
     )
+  }
+
+  if (mod_class != "unmarked") {
+    # Every raw formula input must be in the recovered data or visible from
+    # the formula environment; otherwise every refit fails. Stop before the
+    # search with the variables and the usual cause. A wrapper such as
+    # amt::fit_issf() keeps only evaluated terms, so an input used inside
+    # cos(ta_) or log(sl_) cannot be recovered from the fit.
+    needed <- .msr_raw_formula_variables(analysis_mod)
+    formula_env <- tryCatch(environment(stats::formula(analysis_mod)),
+                            error = function(e) NULL)
+    unresolved <- needed[!needed %in% names(dat) & !vapply(needed, function(v)
+      is.environment(formula_env) && exists(v, envir = formula_env), logical(1))]
+    if (length(unresolved))
+      stop("Could not recover the raw values of ", paste(unresolved, collapse = ", "),
+           " from the fitted model, so it cannot be refitted with new covariate values. ",
+           "Fit the model with `data =` naming a data frame that holds every model variable",
+           if (inherits(analysis_mod, "coxph"))
+             paste0(" and `model = TRUE`. amt::fit_clogit() and fit_issf() do not keep their ",
+                    "input data: add transformed terms such as cos(ta_) as data columns first, ",
+                    "or fit with survival::clogit(..., data = <your data>, model = TRUE)") else "",
+           ".", call. = FALSE)
   }
 
   covs <- unname(mod_vars[which(mod_vars %in% cov_names)])
@@ -725,7 +1041,8 @@ build_opt_context <- function(fitted_mod,
               unit_conv = unit_conv,
               resolution = resolution,
               n_cols = n_cols,
-              binned = .msr_subset_binned(binned, covs))
+              binned = .msr_subset_binned(binned, covs),
+              surface_binned = .msr_subset_surface_bins(surface_binned, covs))
   out$surface_neighbors <- .msr_prepare_surface_neighbors(
     d_list, cov_df, if (is.null(scale_vars)) NULL else
       scale_vars[scale_vars$covariate %in% covs, , drop = FALSE],
@@ -782,6 +1099,27 @@ build_opt_context <- function(fitted_mod,
   }
 
   return(out)
+}
+
+
+# Recovered model data can omit inputs of special terms, for example the
+# animal ID in survival's cluster(animal). When the fitting call's `data`
+# argument still evaluates to a data frame that holds the same rows and the
+# missing raw inputs, add those columns, matched by row name.
+.msr_add_call_data_columns <- function(model, dat) {
+  missing <- setdiff(.msr_raw_formula_variables(model), names(dat))
+  if (!length(missing)) return(dat)
+  call_data <- tryCatch({
+    expr <- stats::getCall(model)$data
+    env <- environment(stats::formula(model))
+    if (is.symbol(expr) && is.environment(env)) eval(expr, env) else NULL
+  }, error = function(e) NULL)
+  if (!is.data.frame(call_data)) return(dat)
+  found <- intersect(missing, names(call_data))
+  rows <- match(row.names(dat), row.names(call_data))
+  if (!length(found) || anyNA(rows)) return(dat)
+  dat[found] <- call_data[rows, found, drop = FALSE]
+  dat
 }
 
 
@@ -873,9 +1211,13 @@ build_opt_context <- function(fitted_mod,
     } else if (var %in% names(response_data)) {
       out[[var]] <- response_data[[var]]
     } else {
-      strata_col <- paste0("strata(", var, ")")
-      if (strata_col %in% names(mf)) {
-        out[[var]] <- mf[[strata_col]]
+      # Survival specials keep a bare variable under the special's name.
+      for (special in c("strata", "cluster")) {
+        special_col <- paste0(special, "(", var, ")")
+        if (special_col %in% names(mf)) {
+          out[[var]] <- mf[[special_col]]
+          break
+        }
       }
     }
   }
@@ -926,11 +1268,14 @@ extract_model_data <- function(model) {
       return(analysis_mod$data)
     }
 
-    # Method 4: Try eval(model$call$data) (if data was passed in the call)
+    # Method 4: Try eval(model$call$data) (if data was passed in the call).
+    # The name can now refer to something else, such as utils::data() when a
+    # wrapper passed its own `data` argument, so accept only a data frame.
     if (!is.null(analysis_mod$call$data)) {
       data_name <- as.character(analysis_mod$call$data)
       if (exists(data_name, envir = parent.frame())) {
-        return(get(data_name, envir = parent.frame()))
+        candidate <- get(data_name, envir = parent.frame())
+        if (is.data.frame(candidate)) return(candidate)
       }
     }
 

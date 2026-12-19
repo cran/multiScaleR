@@ -19,6 +19,44 @@
   list(mean = center, sd = spread)
 }
 
+# The analytic backends (profile_glm, and joint_nb2 built on it) admit only
+# smooth kernels, optimized kernel means, and optimized weighted surface SQ.
+# These conditions depend only on the declared inputs and formula, so check
+# them before any fold is fitted. The messages repeat those of
+# .msr_profile_contract(), which multiScale_optim() raises at once; without
+# this check every fold failed with the same text and the call returned NA
+# scores.
+.msr_cv_analytic_admission <- function(inputs, covariates, backend) {
+  if (is.null(inputs) || !backend %in% c("profile_glm", "joint_nb2")) return(invisible(TRUE))
+  if (identical(inputs$kernel, "fixed"))
+    stop("profile_glm requires smooth kernels.", call. = FALSE)
+  specs <- inputs$scale_vars
+  if (is.null(specs)) return(invisible(TRUE))
+  weighted <- if ("weighted" %in% names(specs)) as.logical(specs$weighted) else rep(FALSE, nrow(specs))
+  surface_sq <- specs$covariate[which(specs$type == "surface" & specs$metric == "sq" &
+    weighted & specs$optimize)]
+  optimized <- specs[which(specs$covariate %in% covariates & specs$optimize), , drop = FALSE]
+  if (any(!(optimized$type == "kernel" | optimized$covariate %in% surface_sq)))
+    stop("profile_glm supports optimized kernel means and weighted surface SQ only; use refit for other surface metrics or hard-radius predictors.",
+         call. = FALSE)
+  invisible(TRUE)
+}
+
+# A stepped hard-radius likelihood often stops the gradient search with a
+# nonzero convergence code, which fails the fold. The rule is unchanged; the
+# message only names the remedy when a fold has an estimated hard radius.
+.msr_cv_convergence_message <- function(base, inputs, covariates, optim_args) {
+  if (!is.null(optim_args$radius_grid) || is.null(inputs$scale_vars)) return(base)
+  specs <- inputs$scale_vars
+  optimized <- specs$covariate[which(specs$covariate %in% covariates & specs$optimize)]
+  hard <- intersect(optimized, .msr_hard_radius_covariates(specs, inputs$kernel, optimized))
+  if (!length(hard)) return(base)
+  paste0(base, " The estimated hard radius of ", paste(hard, collapse = ", "),
+    " has a stepped likelihood that often ends the search with a nonzero convergence code;",
+    " supply optim_args = list(radius_grid = ...) with backend = 'refit' to profile it over",
+    " candidate radii instead.")
+}
+
 # Validate the whole split plan before starting any fold fits. IDs, rather than
 # changing row positions, bind raw data, spatial buffers and assessment output.
 .msr_cv_folds <- function(folds, ids) {
@@ -40,29 +78,25 @@
 
 # Binning is itself learned preparation. Its physical domain is declared by
 # max_D; representative distances use training buffers only and stay frozen.
+# Lean inputs prepared with bin_domain = "envelope" already hold every point's
+# bins on these edges, with its distance sums and counts, so a fold takes its
+# own rows and pools them in the same order as the cells would be. The result
+# is identical to rebinning the cells.
 .msr_cv_bins <- function(inputs, reference = NULL) {
   specs <- inputs$scale_vars[inputs$scale_vars$type == "kernel", , drop = FALSE]
   if (is.null(inputs$binned) || !nrow(specs)) return(NULL)
-  n <- length(inputs$d_list)
+  lean <- is.null(inputs$d_list)
+  n <- if (lean) nrow(inputs$kernel_dat) else length(inputs$d_list)
   nb <- inputs$binned$nbins
   if (!is.numeric(nb) || length(nb) != 1L || !is.finite(nb) || nb < 2 || nb != floor(nb))
     stop("CV binning requires a valid prepared nbins value.", call. = FALSE)
-  domain <- inputs$max_D / inputs$unit_conv
   # Extraction selects intersecting cells, whose centers may exceed max_D.
   # A fixed cell-diagonal envelope retains them without using assessment data.
-  cell_size <- inputs$cell_size
-  if (!is.null(cell_size)) {
-    if (!is.numeric(cell_size) || length(cell_size) != 2L ||
-        any(!is.finite(cell_size) | cell_size <= 0))
-      stop("CV cell_size must declare two finite positive grid dimensions.", call. = FALSE)
-    cell_size <- unname(as.numeric(cell_size))
-    half_diagonal <- (max(cell_size) / 2) * sqrt(sum((cell_size / max(cell_size))^2))
-    domain <- (inputs$max_D + half_diagonal) / inputs$unit_conv
-    if (!is.finite(domain) || domain <= 0)
-      stop("Invalid declared CV extraction geometry.", call. = FALSE)
-  }
+  envelope <- .msr_bin_envelope(inputs$max_D, inputs$unit_conv, inputs$cell_size)
+  domain <- envelope$domain
+  cell_size <- envelope$cell_size
   if (is.null(reference)) {
-    breaks <- seq(0, domain * (1 + 1e-9), length.out = nb + 1L)
+    breaks <- .msr_envelope_breaks(domain, nb)
   } else {
     breaks <- reference$breaks
     if (length(breaks) != nb + 1L || any(!is.finite(breaks)) || any(diff(breaks) <= 0) ||
@@ -70,16 +104,36 @@
         !identical(reference$domain, domain) || !identical(reference$cell_size, cell_size))
       stop("Invalid frozen training bin reference.", call. = FALSE)
   }
-  codes <- lapply(inputs$d_list, function(d) {
-    if (any(!is.finite(d) | d < 0 | d > domain * (1 + 1e-9)))
-      stop("Prepared cell distances must lie inside the declared extraction envelope; rebuild legacy inputs with kernel_prep() to record grid geometry.", call. = FALSE)
-    .bincode(d, breaks, include.lowest = TRUE)
-  })
+  if (lean) {
+    # Rows of the prepared bins, in fold order. Preparation already refused
+    # cells outside the envelope.
+    stored <- inputs$binned
+    rows <- match(rownames(inputs$kernel_dat), stored$point_ids)
+    if (anyNA(rows) || !identical(stored$breaks, breaks))
+      stop("Lean CV requires bins prepared on the declared extraction envelope; prepare the inputs again with bin_domain = \"envelope\".", call. = FALSE)
+  } else {
+    codes <- lapply(inputs$d_list, function(d) {
+      if (any(!is.finite(d) | d < 0 | d > domain * (1 + 1e-9)))
+        stop("Prepared cell distances must lie inside the declared extraction envelope; rebuild legacy inputs with kernel_prep() to record grid geometry.", call. = FALSE)
+      .bincode(d, breaks, include.lowest = TRUE)
+    })
+  }
   if (is.null(reference)) {
     total <- count <- numeric(nb)
-    for (i in seq_len(n)) {
-      total <- total + .msr_bin_accumulate(inputs$d_list[[i]], codes[[i]], nb)
-      count <- count + tabulate(codes[[i]], nb)
+    if (lean) {
+      # Each stored row is one point's .msr_bin_accumulate() and tabulate()
+      # result, so adding rows point by point repeats the cell arithmetic.
+      dsum <- stored$dsum
+      dcnt <- stored$dcnt
+      for (i in rows) {
+        total <- total + dsum[i, ]
+        count <- count + dcnt[i, ]
+      }
+    } else {
+      for (i in seq_len(n)) {
+        total <- total + .msr_bin_accumulate(inputs$d_list[[i]], codes[[i]], nb)
+        count <- count + tabulate(codes[[i]], nb)
+      }
     }
     rep <- total / count
     empty <- !is.finite(rep)
@@ -87,18 +141,23 @@
     reference <- list(breaks = breaks, bin_rep = rep, domain = domain)
     if (!is.null(cell_size)) reference$cell_size <- cell_size
   }
-  vsum <- csum <- stats::setNames(vector("list", nrow(specs)), specs$covariate)
-  for (j in seq_len(nrow(specs))) {
-    V <- C <- matrix(0, n, nb)
-    for (i in seq_len(n)) {
-      value <- as.numeric(inputs$raw_cov[[i]][, specs$source[j]])
-      if (length(value) != length(codes[[i]]))
-        stop("Prepared distances and source-cell values must align.", call. = FALSE)
-      keep <- is.finite(value)
-      V[i, ] <- .msr_bin_accumulate(value[keep], codes[[i]][keep], nb)
-      C[i, ] <- tabulate(codes[[i]][keep], nb)
+  if (lean) {
+    vsum <- lapply(stored$vsum[specs$covariate], function(m) m[rows, , drop = FALSE])
+    csum <- lapply(stored$csum[specs$covariate], function(m) m[rows, , drop = FALSE])
+  } else {
+    vsum <- csum <- stats::setNames(vector("list", nrow(specs)), specs$covariate)
+    for (j in seq_len(nrow(specs))) {
+      V <- C <- matrix(0, n, nb)
+      for (i in seq_len(n)) {
+        value <- as.numeric(inputs$raw_cov[[i]][, specs$source[j]])
+        if (length(value) != length(codes[[i]]))
+          stop("Prepared distances and source-cell values must align.", call. = FALSE)
+        keep <- is.finite(value)
+        V[i, ] <- .msr_bin_accumulate(value[keep], codes[[i]][keep], nb)
+        C[i, ] <- tabulate(codes[[i]][keep], nb)
+      }
+      vsum[[j]] <- V; csum[[j]] <- C
     }
-    vsum[[j]] <- V; csum[[j]] <- C
   }
   list(bin_rep = reference$bin_rep, vsum = vsum, csum = csum,
     covariates = specs$covariate, sources = stats::setNames(specs$source, specs$covariate),
@@ -106,14 +165,104 @@
     cv_reference = reference)
 }
 
+# Lean inputs (store_cell_data = FALSE) hold no cells. CV can use them only
+# when they were prepared with bin_domain = "envelope", so that their bins
+# share the CV edges and carry each point's distance sums, cell counts, and
+# starting kernel means. This checks the structure only, never the values.
+.msr_cv_lean <- function(inputs) {
+  inherits(inputs, "multiScaleR_data") && is.null(inputs$d_list) &&
+    is.null(inputs$raw_cov) && !is.null(inputs$binned)
+}
+
+.msr_cv_lean_ready <- function(inputs) {
+  b <- inputs$binned
+  specs <- inputs$scale_vars
+  n <- NROW(inputs$kernel_dat)
+  nb <- b$nbins
+  if (!.msr_cv_lean(inputs) || is.null(specs) || !nrow(specs) ||
+      !all(specs$type == "kernel") || !is.data.frame(inputs$kernel_dat) ||
+      !is.numeric(nb) || length(nb) != 1L || !is.finite(nb) || nb < 2 ||
+      nb != floor(nb) || !identical(b$point_ids, rownames(inputs$kernel_dat)))
+    return(FALSE)
+  shaped <- function(m, cols = nb) is.matrix(m) && nrow(m) == n && ncol(m) == cols
+  envelope <- tryCatch(.msr_bin_envelope(inputs$max_D, inputs$unit_conv, inputs$cell_size),
+                       error = function(e) NULL)
+  !is.null(envelope$cell_size) &&
+    identical(b$breaks, .msr_envelope_breaks(envelope$domain, nb)) &&
+    shaped(b$dsum) && shaped(b$dcnt) &&
+    shaped(b$start, ncol(b$start)) && all(specs$covariate %in% colnames(b$start)) &&
+    all(specs$covariate %in% names(b$vsum)) && all(specs$covariate %in% names(b$csum)) &&
+    all(vapply(c(b$vsum[specs$covariate], b$csum[specs$covariate]), shaped, logical(1)))
+}
+
+.msr_cv_lean_message <- function() {
+  "Lean inputs (store_cell_data = FALSE) can be cross-validated only from bins prepared with bin_domain = \"envelope\". Prepare them with kernel_prep(..., store_cell_data = FALSE, bin_domain = \"envelope\"), or keep the cell data with store_cell_data = TRUE."
+}
+
+# The shared entry check for lean inputs in cross_validate() (all families),
+# cross_validate_mixed(), cross_validate_field(), and cross_validate_clogit().
+# Lean inputs must hold envelope bins, and radius_grid profiles hard radii
+# from the cells, so it refuses both before any fold. Returns TRUE when the
+# inputs are lean and usable, FALSE for cell-level inputs or NULL.
+.msr_cv_lean_guard <- function(inputs, optim_args = NULL) {
+  lean <- .msr_cv_lean(inputs)
+  if (lean && !.msr_cv_lean_ready(inputs)) stop(.msr_cv_lean_message(), call. = FALSE)
+  if (lean && is.list(optim_args) && !is.null(optim_args$radius_grid))
+    stop("radius_grid profiles hard radii from the cell data, which lean inputs do not keep; prepare the inputs with store_cell_data = TRUE.", call. = FALSE)
+  lean
+}
+
+# The shared `kernel_inputs` entry step of the same four functions. A fitted
+# multiScaleR object stores its kernel_prep() inputs as `fit$kernel_inputs`
+# without their class and without the search limits min_D and max_D, which
+# the fit keeps as `fit$min_D` and `fit$max_D`. Given the fit itself, restore
+# the inputs exactly: the folds reuse the prepared cells and starting sigma,
+# never the fitted scales. The stored list alone cannot be restored, because
+# min_D may have been changed after kernel_prep(), so it gets an error that
+# names both remedies. Anything else passes through to each function's own
+# checks.
+.msr_cv_kernel_inputs <- function(kernel_inputs) {
+  if (is.null(kernel_inputs) || inherits(kernel_inputs, "multiScaleR_data"))
+    return(kernel_inputs)
+  if (inherits(kernel_inputs, "multiScaleR")) {
+    stored <- kernel_inputs$kernel_inputs
+    if (!is.list(stored) || !is.data.frame(stored$kernel_dat) || is.null(stored$scale_vars) ||
+        is.null(kernel_inputs$min_D) || is.null(kernel_inputs$max_D))
+      stop("This fitted model does not store reusable kernel_prep() inputs. ",
+           "Supply the output of kernel_prep() as `kernel_inputs`.", call. = FALSE)
+    limits <- list(min_D = kernel_inputs$min_D, max_D = kernel_inputs$max_D)
+    # Same element order as kernel_prep(), where the limits follow `shape`.
+    at <- match("shape", names(stored))
+    if (is.na(at)) at <- length(stored)
+    restored <- c(stored[seq_len(at)], limits, stored[-seq_len(at)])
+    class(restored) <- "multiScaleR_data"
+    return(restored)
+  }
+  if (is.list(kernel_inputs) && is.data.frame(kernel_inputs$kernel_dat) &&
+      !is.null(kernel_inputs$scale_vars) &&
+      (is.null(kernel_inputs$min_D) || is.null(kernel_inputs$max_D)))
+    stop("`kernel_inputs` looks like the inputs stored in a fitted model ",
+         "(`fit$kernel_inputs`), which leave out the class and the search limits ",
+         "min_D and max_D. Pass the fitted model itself (`kernel_inputs = fit`) ",
+         "or the output of kernel_prep().", call. = FALSE)
+  kernel_inputs
+}
+
 .msr_cv_inputs <- function(inputs, ids, covariates, reference = NULL) {
   rows <- match(ids, rownames(inputs$kernel_dat))
   out <- inputs
   out$kernel_dat <- inputs$kernel_dat[rows, covariates, drop = FALSE]
-  out$d_list <- inputs$d_list[rows]
-  out$raw_cov <- inputs$raw_cov[rows]
+  if (is.null(inputs$d_list)) {
+    # Lean inputs: the stored starting kernel means stand in for the cells in
+    # .msr_cv_initial_values().
+    out$cv_start <- inputs$binned$start[match(ids, inputs$binned$point_ids),
+                                        covariates, drop = FALSE]
+  } else {
+    out$d_list <- inputs$d_list[rows]
+    out$raw_cov <- inputs$raw_cov[rows]
+    names(out$d_list) <- names(out$raw_cov) <- ids
+  }
   if (!is.null(inputs$raster_group)) out$raster_group <- inputs$raster_group[ids]
-  names(out$d_list) <- names(out$raw_cov) <- ids
   specs <- inputs$scale_vars
   old_opt <- specs$covariate[specs$optimize]
   out$scale_vars <- specs[match(covariates, specs$covariate), , drop = FALSE]
@@ -122,11 +271,31 @@
   out$shape <- if (is.null(inputs$shape)) NULL else inputs$shape[selected]
   out$n_covs <- length(selected)
   out$binned <- .msr_cv_bins(out, reference)
+  # Surface power sums use only each point's own cells on the prepared node
+  # grid, so a fold rebuilds them from its cells without learning anything.
+  if (!is.null(inputs$surface_binned)) {
+    specs <- out$scale_vars[out$scale_vars$covariate %in% inputs$surface_binned$covariates, ,
+                            drop = FALSE]
+    out$surface_binned <- if (nrow(specs)) .msr_build_surface_bins(out$d_list, out$raw_cov,
+      specs, point_ids = ids, nodes = inputs$surface_binned$nodes) else NULL
+  }
   out
 }
 
 .msr_cv_initial_values <- function(inputs, fit = NULL) {
   specs <- inputs$scale_vars
+  if (is.null(inputs$d_list)) {
+    # Lean inputs (bin_domain = "envelope"): preparation stored each point's
+    # unscaled kernel means at the starting scales, the values the cells give
+    # below. A fitted radius profile needs the cells, and radius_grid is
+    # refused for lean inputs before any fold is fitted.
+    if (!is.null(fit$diagnostics$radius_profile) || is.null(inputs$cv_start))
+      stop("Lean CV inputs need stored starting kernel means and no fitted radius profile.", call. = FALSE)
+    value <- inputs$cv_start[, specs$covariate, drop = FALSE]
+    dimnames(value) <- list(rownames(inputs$kernel_dat), specs$covariate)
+    if (any(!is.finite(value))) stop("Initial spatial covariates must be finite within each fold.", call. = FALSE)
+    return(value)
+  }
   sigma <- inputs$sigma
   shape <- inputs$shape
   if (!is.null(fit$diagnostics$radius_profile)) {
@@ -185,6 +354,51 @@
   list(observed = as.numeric(y), trials = as.numeric(trials))
 }
 
+# A Gaussian log score needs a residual variance, which the predicted mean
+# does not carry. Each fold freezes the training deviance divided by the
+# training sum of case frequencies (all one for Gaussian CV), the variance the
+# native Gaussian log-likelihood and AIC use, and scores its assessment rows
+# with it. Gamma CV uses the same convention for its dispersion.
+.msr_cv_gaussian_density <- function(model, weights) {
+  deviance <- model$deviance
+  n <- sum(weights)
+  if (!is.numeric(deviance) || length(deviance) != 1L || !is.finite(deviance) ||
+      deviance <= 0 || !is.finite(n) || n <= 0)
+    stop("A Gaussian log score needs a finite, positive training residual variance.", call. = FALSE)
+  list(dispersion = deviance / n, residual_sd = sqrt(deviance / n),
+    training_deviance = deviance, sum_weights = n,
+    convention = "native_gaussian_deviance_scale")
+}
+
+# The frozen training residual SD of every assessment row of a Gaussian result.
+.msr_cv_gaussian_sd <- function(predictions) {
+  s <- predictions$residual_sd
+  if (is.null(s) || length(s) != nrow(predictions) || any(!is.finite(s) | s <= 0))
+    stop("A Gaussian log score needs the frozen training residual SD of every assessment row (residual_sd).", call. = FALSE)
+  s
+}
+
+# A recorded Gaussian log score is comparable only when each row's residual
+# SD is the training value frozen for its fold under the declared convention
+# and the recorded losses reproduce from it.
+.msr_cv_gaussian_density_check <- function(x, p, check) {
+  if (!identical(x$settings$gaussian_density, "native_gaussian_deviance_scale"))
+    stop("Gaussian log scores require the native training-variance convention.", call. = FALSE)
+  for (name in unique(p$fold)) {
+    d <- x$training[[name]]$gaussian_density
+    rows <- p$fold == name
+    if (!is.list(d) || !identical(d$convention, "native_gaussian_deviance_scale") ||
+        !is.numeric(d$dispersion) || length(d$dispersion) != 1L ||
+        !is.finite(d$dispersion) || d$dispersion <= 0 ||
+        !identical(as.numeric(p$residual_sd[rows]), rep(sqrt(d$dispersion), sum(rows))))
+      stop("Recorded Gaussian residual SDs disagree with the frozen training variances.", call. = FALSE)
+  }
+  if (!isTRUE(all.equal(p$neg_log_score, check$neg_log_score, tolerance = 0,
+                        check.attributes = FALSE)))
+    stop("Recorded Gaussian log scores disagree with fitted means and training variances.", call. = FALSE)
+  invisible(TRUE)
+}
+
 .msr_cv_score <- function(predictions, family, metrics) {
   if (identical(family, "conditional_choice")) return(.msr_choice_score(predictions, metrics))
   if (.msr_cv_distribution_family(family) || "distribution_family" %in% names(predictions))
@@ -200,6 +414,7 @@
   for (metric in metrics) {
     value <- switch(metric, rmse = (y - mu)^2, mae = abs(y - mu),
       neg_log_score = if (family == "poisson") -stats::dpois(y, mu, log = TRUE) else
+        if (family == "gaussian") -stats::dnorm(y, mu, .msr_cv_gaussian_sd(predictions), log = TRUE) else
         -stats::dbinom(y, n, mu, log = TRUE),
       deviance = stats::poisson()$dev.resids(y, mu, rep(1, length(y))),
       brier = (y * (1 - mu)^2 + (n - y) * mu^2) / pmax(n, 1))
@@ -248,11 +463,19 @@
 #'   holds for them are ignored. Rows with missing values are never dropped
 #'   silently, so a fold that contains one fails.
 #' @param kernel_inputs A `multiScaleR_data` object from [kernel_prep()] or
-#'   [kernel_prep_by_group()] for the same observations. It must keep the
-#'   cell-level distances and values (`store_cell_data = TRUE`, the default),
-#'   because every fold rebuilds its covariates from the raw cells. Lean
-#'   objects are rejected. Choose `max_D`, the starting scales, and any metric
-#'   definitions without looking at the assessment outcomes.
+#'   [kernel_prep_by_group()] for the same observations. Every fold rebuilds
+#'   its covariates, either from the cell-level distances and values
+#'   (`store_cell_data = TRUE`, the default) or, for a lean object
+#'   (`store_cell_data = FALSE`), from bins prepared with
+#'   `bin_domain = "envelope"`. Both give the same results, to rounding error.
+#'   Other lean objects are rejected, and lean objects cannot use
+#'   `radius_grid`. See "Distance bins and the extraction envelope". Choose
+#'   `max_D`, the starting scales, and any metric definitions without looking
+#'   at the assessment outcomes. A fitted `multiScaleR` object from
+#'   [multiScale_optim()] also works. Its stored inputs are reused, not its
+#'   fitted scales, because each fold estimates its own. The stored list
+#'   `fit$kernel_inputs` on its own is refused, because it leaves out the
+#'   search limits `min_D` and `max_D`.
 #' @param folds Named list of explicit splits, for example from
 #'   [grouped_cv_folds()] or [spatial_cv_folds()]. Each split is a list of two
 #'   character vectors of row IDs, `analysis` and `assessment`, which must not
@@ -275,8 +498,13 @@
 #'   and theta together, and applies only to `family = "nbinom2"` with `theta`
 #'   estimated. If you leave `backend` unset, `"Gamma"` and an NB2 model with
 #'   a fixed `theta` use `"refit"`, the only route they support. Naming another
-#'   backend for them is an error. The usual starting-value, convergence, and
-#'   kernel or metric checks of [multiScale_optim()] apply in every fold. See
+#'   backend for them is an error. `"profile_glm"` and `"joint_nb2"` accept
+#'   only smooth kernels, optimized kernel means, and optimized weighted
+#'   surface SQ. A formula with an estimated hard radius (a landscape metric
+#'   or an unweighted surface metric) or another weighted surface metric
+#'   stops before any fold is fitted, so choose `backend = "refit"` for those
+#'   predictors. The usual starting-value, convergence, and kernel or metric
+#'   checks of [multiScale_optim()] apply in every fold. See
 #'   [multiScaleR-fitting-methods].
 #' @param weights Optional case frequencies, one nonnegative whole number per
 #'   row of `data` in the same order. If the vector has names, they must equal
@@ -290,7 +518,9 @@
 #' @param optim_args Named list of extra [multiScale_optim()] arguments used
 #'   in every fold, such as `par` or `profile_control`. Supply `radius_grid`
 #'   with `backend = "refit"` to profile hard radii, together with any smooth
-#'   scales, in each training split. Supply `covariate_transform = "raw"` with
+#'   scales, in each training split. An estimated hard radius usually needs
+#'   it, because without it folds often fail (see "How each fold is
+#'   fitted"). Supply `covariate_transform = "raw"` with
 #'   `backend = "refit"` to keep optimized covariates in their own units (see
 #'   "Keep optimized covariates in their own units"). Arguments that supply
 #'   data, the starting model, a custom refit function, parallel workers,
@@ -305,10 +535,13 @@
 #'   `c("rmse", "mae", "neg_log_score", "deviance")` for Poisson,
 #'   `c("neg_log_score", "brier")` for binomial, and
 #'   `c("rmse", "mae", "neg_log_score")` for NB2 and Gamma. You can request a
-#'   subset of the defaults, but not other scores. NB2 and Gamma leave out the
-#'   deviance because its value depends on theta or the dispersion, which
-#'   makes it unsuitable for comparing models. Lower is better for every
-#'   score, and the [multiScaleR_cv-class] page defines each one.
+#'   subset of the defaults, but not other scores, with one exception.
+#'   Gaussian fits can add `"neg_log_score"`, as in
+#'   `metrics = c("rmse", "mae", "neg_log_score")`; see "Gaussian log
+#'   scores". NB2 and Gamma leave out the deviance because its value depends
+#'   on theta or the dispersion, which makes it unsuitable for comparing
+#'   models. Lower is better for every score, and the [multiScaleR_cv-class]
+#'   page defines each one.
 #' @param keep_fits Logical. The default `FALSE` keeps the predictions, scores,
 #'   fold estimates, and compact diagnostics. `TRUE` also keeps the full fitted
 #'   model of every fold in `fits`, which can use much more memory. You need
@@ -348,9 +581,10 @@
 #' the scores would flatter the model. `cross_validate()` avoids this by
 #' repeating the whole fit inside each fold, using the analysis rows alone.
 #'
-#' 1. Rebuild each spatial covariate from the raw cells at the starting scales
-#'    in `kernel_inputs`, then center and scale it with the analysis-row mean
-#'    and standard deviation. Each covariate must have a positive, finite
+#' 1. Rebuild each spatial covariate at the starting scales in
+#'    `kernel_inputs`, from the raw cells or, for lean inputs, from the stored
+#'    starting kernel means. Then center and scale it with the analysis-row
+#'    mean and standard deviation. Each covariate must have a positive, finite
 #'    standard deviation in the analysis rows.
 #' 2. Fit the initial GLM to the analysis rows.
 #' 3. Estimate the scales and coefficients with [multiScale_optim()]. No fit
@@ -362,6 +596,16 @@
 #' The fold fails if the initial GLM, the final GLM, or the scale optimizer
 #' does not converge. Folds run one after another, and a failed fold is
 #' recorded and never retried.
+#'
+#' An estimated hard radius, such as a landscape metric whose radius is
+#' optimized, changes the likelihood only in steps as the radius crosses
+#' cell distances. A gradient search on such a likelihood often stops with a
+#' nonzero convergence code, and then the fold fails even when the same model
+#' fitted to all of the data looks acceptable. With `backend = "refit"`,
+#' supply candidate radii through `optim_args = list(radius_grid = ...)` so
+#' each fold profiles the hard radius over a grid instead (see
+#' [multiScale_optim()]). The message of a fold that fails this way names
+#' the hard-radius predictors and this remedy.
 #'
 #' # Build the folds
 #'
@@ -385,7 +629,7 @@
 #'
 #' | `family` | Link | Default `metrics` | Backend when unset |
 #' |:---|:---|:---|:---|
-#' | `"gaussian"` | identity | `rmse`, `mae` | `"profile_glm"` |
+#' | `"gaussian"` | identity | `rmse`, `mae` (`neg_log_score` on request) | `"profile_glm"` |
 #' | `"poisson"` | log | `rmse`, `mae`, `neg_log_score`, `deviance` | `"profile_glm"` |
 #' | `"binomial"` | logit | `neg_log_score`, `brier` | `"profile_glm"` |
 #' | `"nbinom2"` | log | `rmse`, `mae`, `neg_log_score` | `"profile_glm"`, or `"refit"` with a fixed `theta` |
@@ -399,6 +643,16 @@
 #' explains how binomial log and Brier scores are weighted, and
 #' the [multiScaleR_cv-class] page defines every score.
 #'
+#' ## Gaussian log scores
+#'
+#' A Gaussian model predicts a mean, but a log score also needs a spread. With
+#' `"neg_log_score"` in `metrics`, each fold freezes the residual variance of
+#' its training fit (the training deviance divided by the number of analysis
+#' rows, the variance the Gaussian log-likelihood and AIC use) and scores the
+#' held-out rows with that normal density. The standard deviation is stored in
+#' `training[[fold]]$gaussian_density` and in the `residual_sd` column of
+#' `predictions`. The score depends on the response units, can be negative, and
+#' compares only with other Gaussian results, as [cv_tab()] explains.
 #' ## Negative binomial and Gamma responses
 #'
 #' Both families carry a nuisance parameter, a parameter of the response
@@ -513,13 +767,28 @@
 #' rule that every cell center lies within `max_D`. If such inputs are
 #' rejected, prepare them again with the current [kernel_prep()].
 #'
+#' Lean inputs keep no cells, so a fold cannot rebuild their bins from them.
+#' Prepare them with
+#' `kernel_prep(..., store_cell_data = FALSE, bin_domain = "envelope")`. Each
+#' point's bins then use the edges above, and the object also stores each
+#' point's distance sums and cell counts by bin and its kernel means at the
+#' starting scales. A fold takes the rows of its own points, pools the
+#' analysis rows into representative distances, and starts from the stored
+#' kernel means, so it gets the same bins and starting values as it would
+#' from the cells. When the lean inputs came from the faster lean engine (see
+#' "Manage memory" in [kernel_prep()]), the starting kernel means can differ
+#' from those computed from stored cells in the last digits, and the results
+#' then agree to rounding error.
+#'
 #' # Check every fold before comparing models
 #'
 #' Read `complete` first. `TRUE` means every planned fold was fitted and
 #' scored. When a fold fails, `complete` is `FALSE` and the pooled scores in
 #' `summary` are `NA`. The scores of the folds that finished, the failed
 #' assessment rows, the diagnostics, and the warnings all stay available, and
-#' `errors` names the stage and message of each failure. [cv_tab()] and
+#' `errors` names the stage and message of each failure. The function also
+#' gives one warning when it returns an incomplete result, with the number
+#' of failed folds and their first distinct reasons. [cv_tab()] and
 #' [select_cv()] refuse an incomplete result rather than rank a model on its
 #' easier folds. A complete result says only that the calculations finished,
 #' so inspect `diagnostics` and `warnings` before you rank models.
@@ -536,6 +805,15 @@
 #' an outer validation layer or an independent test set. [select_cv()] scores
 #' a predeclared training-AIC rule without this bias, because the assessment
 #' outcomes never choose the winner within a fold.
+#'
+#' A ranking of kernel families is weak evidence about the family. On smooth
+#' landscapes, kernels of different families give nearly the same covariates
+#' and predict almost equally well. In simulations in which the true kernel
+#' was among the candidates, the family with the best held-out log score was
+#' the true family in 0.325 of data sets, against 0.297 expected by chance,
+#' and in 0.265 to 0.45 against 0.25 with four kernels and spatially blocked
+#' folds. Read such a ranking as a comparison of predictions, not as a test
+#' of which family is right.
 #'
 #' `cross_validate()` fits GLMs. For other model structures use
 #' [cross_validate_mixed()] (a random intercept for repeated surveys),
@@ -591,11 +869,15 @@ cross_validate <- function(formula, data, kernel_inputs, folds,
     keep_fits = FALSE, keep_selection = FALSE, theta = NULL, dispersion = NULL) {
   if (identical(family, "gamma")) family <- "Gamma"
   family <- match.arg(family)
+  data <- .msr_cv_plain_data(data)
+  kernel_inputs <- .msr_cv_kernel_inputs(kernel_inputs)
   if (.msr_cv_distribution_family(family)) {
     selected_backend <- if (missing(backend) && (family == "Gamma" || !is.null(theta))) "refit" else match.arg(backend)
     out <- .msr_cv_distribution(formula, data, folds, family, weights, glm_control, metrics,
       keep_fits, keep_selection, theta, dispersion, kernel_inputs, selected_backend, optim_args)
-    out$call <- match.call(); return(out)
+    out$call <- match.call()
+    .msr_cv_warn_incomplete(out, "cross_validate")
+    return(out)
   }
   if (!is.null(theta) || !is.null(dispersion)) stop("theta/dispersion controls apply only to NB2/Gamma CV.", call. = FALSE)
   backend <- match.arg(backend)
@@ -610,13 +892,15 @@ cross_validate <- function(formula, data, kernel_inputs, folds,
   if (!.msr_valid_observation_ids(ids, nrow(data)))
     stop("data requires unique, nonmissing row IDs.", call. = FALSE)
   inputs <- kernel_inputs
+  # Lean inputs replace the cells with envelope bins (see .msr_cv_bins()).
+  lean <- .msr_cv_lean_guard(inputs, optim_args)
   if (!inherits(inputs, "multiScaleR_data") || is.null(inputs$scale_vars) ||
-      !is.list(inputs$d_list) || !is.list(inputs$raw_cov) ||
-      length(inputs$d_list) != nrow(inputs$kernel_dat) ||
-      length(inputs$raw_cov) != nrow(inputs$kernel_dat) ||
+      (!lean && (!is.list(inputs$d_list) || !is.list(inputs$raw_cov) ||
+        length(inputs$d_list) != nrow(inputs$kernel_dat) ||
+        length(inputs$raw_cov) != nrow(inputs$kernel_dat))) ||
       !.msr_valid_observation_ids(rownames(inputs$kernel_dat), nrow(inputs$kernel_dat)) ||
       !setequal(ids, rownames(inputs$kernel_dat)))
-    stop("CV requires matching kernel_prep() row IDs and stored cell-level inputs; use store_cell_data = TRUE.", call. = FALSE)
+    stop("CV requires kernel_prep() inputs (or the fitted model that holds them) whose row IDs match the data, with stored cell-level inputs (store_cell_data = TRUE) or lean envelope bins (bin_domain = \"envelope\").", call. = FALSE)
   if (!is.null(inputs$raster_group)) {
     groups <- inputs$raster_group
     if (!is.character(groups) || length(groups) != nrow(inputs$kernel_dat) ||
@@ -634,14 +918,20 @@ cross_validate <- function(formula, data, kernel_inputs, folds,
     stop("Supply every formula variable explicitly in data or spatial inputs.", call. = FALSE)
   if (length(intersect(all.vars(formula[[2L]]), spatial)))
     stop("A spatial predictor cannot be the CV response.", call. = FALSE)
+  .msr_cv_analytic_admission(inputs, covariates, backend)
   folds <- .msr_cv_folds(folds, ids)
   defaults <- list(gaussian = c("rmse", "mae"),
     poisson = c("rmse", "mae", "neg_log_score", "deviance"),
     binomial = c("neg_log_score", "brier"))
+  # A Gaussian log score is available on request. The defaults stay as they
+  # were, so existing Gaussian results keep their columns.
+  supported <- defaults
+  supported$gaussian <- c("rmse", "mae", "neg_log_score")
   if (is.null(metrics)) metrics <- defaults[[family]]
   if (!is.character(metrics) || !length(metrics) || anyNA(metrics) ||
-      anyDuplicated(metrics) || any(!metrics %in% defaults[[family]]))
+      anyDuplicated(metrics) || any(!metrics %in% supported[[family]]))
     stop("metrics must uniquely name scores supported for this family.", call. = FALSE)
+  gaussian_density <- family == "gaussian" && "neg_log_score" %in% metrics
   if (is.null(weights)) weights <- rep(1, nrow(data))
   if (!is.numeric(weights) || !is.null(dim(weights)) || length(weights) != nrow(data) ||
       any(!is.finite(weights) | weights < 0 | weights != floor(weights)) ||
@@ -675,6 +965,7 @@ cross_validate <- function(formula, data, kernel_inputs, folds,
     ai <- match(split$analysis, ids); ti <- match(split$assessment, ids)
     pred <- data.frame(fold = name, row_id = split$assessment, observed = NA_real_, trials = NA_real_,
       prediction = NA_real_, weight = unname(weights[ti]), eligible = FALSE, stringsAsFactors = FALSE)
+    if (gaussian_density) pred$residual_sd <- NA_real_
     for (metric in metrics) pred[[metric]] <- NA_real_
     fit <- initial <- NULL; messages <- character(); stage <- "preparation"
     error <- tryCatch(withCallingHandlers({
@@ -714,7 +1005,8 @@ cross_validate <- function(formula, data, kernel_inputs, folds,
         optimizer = fit$optim_results[c("par", "value", "convergence", "message")],
         start_results = fit$profile_fit$start_results)
       if (!isTRUE(fit$opt_mod$converged) || !identical(as.integer(fit$optim_results$convergence), 0L))
-        stop("Training GLM or scale optimizer did not converge.", call. = FALSE)
+        stop(.msr_cv_convergence_message("Training GLM or scale optimizer did not converge.",
+          train, covariates, optim_args), call. = FALSE)
       stage <- "prediction"
       fit <- .msr_cv_prediction_metadata(fit, training_data, train)
       assess <- .msr_cv_inputs(inputs, split$assessment, covariates,
@@ -743,6 +1035,12 @@ cross_validate <- function(formula, data, kernel_inputs, folds,
       output$prediction_contracts[[name]] <- contract
       pred$prediction <- as.numeric(mu)
       stage <- "scoring"
+      if (gaussian_density) {
+        # Freeze this fold's training residual variance for its log scores
+        density <- .msr_cv_gaussian_density(fit$opt_mod, weights[ai])
+        output$training[[name]]$gaussian_density <- density
+        pred$residual_sd <- density$residual_sd
+      }
       pred <- .msr_cv_score(pred, family, metrics)
       NULL
     }, warning = function(w) {
@@ -755,6 +1053,7 @@ cross_validate <- function(formula, data, kernel_inputs, folds,
     complete <- is.null(error)
     if (!complete) {
       pred$prediction <- NA_real_; pred$eligible <- FALSE
+      if (gaussian_density) pred$residual_sd <- NA_real_
       for (metric in metrics) pred[[metric]] <- NA_real_
     }
     output$predictions[[name]] <- pred
@@ -787,8 +1086,10 @@ cross_validate <- function(formula, data, kernel_inputs, folds,
     normalization = "training_only", bin_reference = "training_only_declared_buffer_domain",
     prediction_target = "held_out_GLM_expected_response", parameter_uncertainty = "not_integrated",
     observation_intervals = "not_provided", calibration = "not_established", workers = 1L)
+  if (gaussian_density) output$settings$gaussian_density <- "native_gaussian_deviance_scale"
   output$call <- match.call()
   class(output) <- "multiScaleR_cv"
+  .msr_cv_warn_incomplete(output, "cross_validate")
   output
 }
 

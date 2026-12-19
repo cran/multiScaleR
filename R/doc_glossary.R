@@ -16,7 +16,8 @@
 #'   [multiScaleR-fitting-methods].
 #' * **Binned inputs**: distance-binned summaries that [kernel_prep()] stores
 #'   when `bin = TRUE` (the default). They let the search compute
-#'   kernel-weighted means without visiting every cell, which is much faster.
+#'   kernel-weighted means, and kernel-weighted surface metrics other than
+#'   `"sa"`, without visiting every cell, which is much faster.
 #' * **Buffer**: the set of raster cells within `max_D` of a survey point. Only
 #'   these cells contribute to the point's kernel-weighted covariates.
 #' * **Choice set**: in a step-selection model, one used step together with
@@ -81,8 +82,10 @@
 #'   Gaussian around its peak. See
 #'   `vignette("v15-bayesian-computation", package = "multiScaleR")`.
 #' * **Lean mode**: preparing inputs with `store_cell_data = FALSE`, which
-#'   keeps only the binned summaries to save memory. It works only when every
-#'   covariate is a kernel-weighted mean.
+#'   keeps only the binned summaries to save memory. Each point's cells are
+#'   binned as they are read, so preparation is also faster. It works only
+#'   when every covariate is a kernel-weighted mean. Cross-validation of lean
+#'   inputs also needs `bin_domain = "envelope"` in [kernel_prep()].
 #' * **Link scale and response scale**: a generalized linear model works on
 #'   the link scale (for example log counts or log odds) and reports
 #'   predictions on the response scale (counts or probabilities) after
@@ -101,7 +104,8 @@
 #' * **Profile likelihood**: the log-likelihood as a function of one parameter,
 #'   with every other parameter re-estimated at each value. Profile-likelihood
 #'   intervals follow the shape of the likelihood instead of assuming it is
-#'   symmetric. See [profile_sigma()].
+#'   symmetric. See `summary(fit, profile = TRUE)`, and [profile_sigma()] with
+#'   `method = "profile"`.
 #' * **Scale of effect**: the distance over which a landscape variable
 #'   influences the response. multiScaleR estimates it as the sigma of a
 #'   kernel, which [kernel_dist()] converts to an effective distance.

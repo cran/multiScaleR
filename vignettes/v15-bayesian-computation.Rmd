@@ -61,7 +61,8 @@ safe to report.
 
 You will check a model before fitting, run a short pilot, read its
 diagnostics, compare five computations of one model, check a probability from
-a fast approximation, and work through what to do when a fit struggles. Every result shown is stored in the package, so
+a fast approximation, see what simulation-based calibration showed about each
+method, and work through what to do when a fit struggles. Every result shown is stored in the package, so
 nothing here needs sampling software. Read
 `vignette("v13-bayesian-scales", package = "multiScaleR")` first for priors and
 model fitting.
@@ -281,9 +282,11 @@ corrected_fit <- multiScale_bayes(response, inputs, dat, scales = scales,
 fast_fit$diagnostics        # each fit stores its own numerical checks
 ```
 
-`laplace_draws` sets how many draws are taken from the approximation for
-summaries. More draws smooth the summaries and cannot repair a poor
-approximation. `method = "marginal"` works only when the model has exactly one
+The `"laplace"` call warns, because the scale formula has a random intercept,
+`(1 | year)`, and joint Laplace overstates the spread of scales among groups.
+The comparison below shows by how much. `laplace_draws` sets how many draws
+are taken from the approximation for summaries. More draws smooth the
+summaries and cannot repair a poor approximation. `method = "marginal"` works only when the model has exactly one
 spread of scales among groups, as `~1 + (1 | year)` does here. Each method has
 its own checks, stored in `fit$diagnostics`.
 
@@ -379,7 +382,9 @@ scale probabilities, the largest difference from NUTS was 0.033. Matching NUTS
 is not the same as a calibrated interval. In one repeated-site Poisson design,
 90% intervals for the first year's scale held the true value in 39 of 48 data
 sets for the corrected fits and 38 of 48 for NUTS. The evidence covers those
-designs only.
+designs only. A Bayesian interval is not expected to reach its stated level at
+one fixed set of true values, so these counts neither establish nor refute
+calibration. "Check that a computation is calibrated" below tests it directly.
 
 ## Check one probability from an uncorrected approximation
 
@@ -416,6 +421,44 @@ Laplace fits and 21 of 67 for marginal fits, and it never marked a real
 difference as within tolerance. Most checks, 448 of 630, were unresolved,
 including every one in models with repeated site effects. Expect
 `"unresolved"` often, and read it as "not checked", not as "close enough".
+
+# Check that a computation is calibrated
+
+A posterior is *calibrated* when its intervals contain the true values at
+their stated rate across the data sets the model can produce.
+Simulation-based calibration (SBC) checks this for a computation method
+(Talts et al. 2018; Modrák et al. 2025). It draws every parameter from the
+priors, simulates a response, fits the simulated data with the same priors and
+computation, and asks whether the true values fall among the posterior draws
+as often as they should. `simulate_bayes_prior(return_parameters = TRUE)`
+keeps the true values for that comparison. The scripts that ran the checks
+below, and their full results, are in the `tools/validation/sbc` folder of the
+package's source repository. SBC checks the computation, not the model, and
+only over the data sets that the priors imply.
+
+The checks used this vignette's annual design (100 site-year rows and one
+habitat layer) with `scale_median = 250` and `beta_sd = 1`.
+
+- **NUTS** (`method = "sample"`) showed no detectable miscalibration. Across
+  the 24 quantities of the annual model, its 95% intervals held the truth in
+  91% to 97% of 198 simulated data sets.
+- **Slice sampling** passed with one shared scale once its starting values
+  were corrected, but 27 of 59 fits failed the package's mixing checks at the
+  default length, so NUTS remains the better sampler.
+- **Joint Laplace and uncorrected marginal Laplace** missed the group SDs of
+  the annual model. Their intervals held the site-effect SD in 3% of data sets
+  and the NB2 size in 42% to 44%, although joint Laplace passed its own
+  numerical checks in 194 of 198 fits. For these fits, `summary()` marks the
+  group SDs and the NB2 size as exploratory and names them in
+  `group_sd_caution` and `dispersion_caution`.
+- **The importance-corrected marginal method** was the only approximation
+  that passed, but it took longer than NUTS (117 against 73 seconds per fit).
+
+> **What this means for your study.** Report intervals from NUTS. Treat the
+> approximations as exploratory, and do not report a group SD from joint
+> Laplace or uncorrected marginal Laplace. These checks cover one design and
+> the data sets its priors imply, so every fit still records
+> `inference_metadata$uncertainty$calibration` as `"not_established"`.
 
 # Check the precision of the numbers you report
 
@@ -537,6 +580,9 @@ fast_fit <- multiScale_bayes(response, inputs, dat, scales = scales,
                              priors = priors, method = "laplace",
                              laplace_draws = 2000, seed = 527001)
 fast_fit$diagnostics                      # numerical checks only
+fast_sum <- summary(fast_fit)             # a message names the exploratory parts
+fast_sum$group_sd_caution                 # group SDs to treat as exploratory
+fast_sum$dispersion_caution               # the NB2 size, too
 diagnose_bayes_laplace(fast_fit, thresholds = list(habitat = c(150, 350)),
                        candidates = 65536, seed = 127)$probabilities
                                           # "unresolved" means not checked
@@ -553,6 +599,7 @@ diagnose_bayes_laplace(fast_fit, thresholds = list(habitat = c(150, 350)),
 | `diagnose_bayes_probabilities()` | Report the probability that a scale is at or below a threshold, with its Monte Carlo error |
 | `diagnose_bayes_laplace()` | Check such a probability from an uncorrected approximation against a reweighted reference |
 | `posterior_scales()` | Summarize scales in map units. `estimator = "weighted"` uses importance weights |
+| `simulate_bayes_prior()` | Simulate data sets from the priors, for prior predictive and calibration checks |
 
 ## See also
 
@@ -565,3 +612,15 @@ diagnose_bayes_laplace(fast_fit, thresholds = list(habitat = c(150, 350)),
 - **`vignette("v01-quickstart", package = "multiScaleR")`**, the core workflow.
 - The help page `?"multiScaleR-glossary"` defines the terms used in these
   vignettes.
+
+# References
+
+Modrák, M., Moon, A. H., Kim, S., Bürkner, P., Huurre, N., Faltejsková, K.,
+Gelman, A., & Vehtari, A. (2025). Simulation-based calibration checking for
+Bayesian computation: The choice of test quantities shapes sensitivity.
+*Bayesian Analysis*, 20(2), 461–488. <https://doi.org/10.1214/23-BA1404>
+
+Talts, S., Betancourt, M., Simpson, D., Vehtari, A., & Gelman, A. (2018).
+Validating Bayesian inference algorithms with simulation-based calibration.
+arXiv preprint arXiv:1804.06788, not peer reviewed.
+<https://doi.org/10.48550/arXiv.1804.06788>

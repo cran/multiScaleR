@@ -24,19 +24,33 @@ scale_ci_table <- function(object,
                            profile = FALSE) {
 
   if (identical(object$backend, "joint_mixed")) {
-    if (isTRUE(profile)) stop("Scale profiling is not validated for joint_mixed.", call. = FALSE)
-    tab <- ci_func(object$scale_est, df = df, min_D = min_D, names = names)
-    attr(tab, "interval_method") <- stats::setNames(rep("unavailable", nrow(tab)), rownames(tab))
+    # Log-scale Wald limits from the per-scale SEs of the joint sdreport.
+    # Fits saved before those SEs existed carry NA SEs and so NA limits.
+    tab <- .msr_profile_wald_table(object)
+    if (isTRUE(profile)) {
+      # Connected profile region from native refits, as for the analytic
+      # backends. Every scale gets limits, including one whose SE is withheld.
+      pr <- .msr_profile_likelihood_intervals(object)
+      tab[, c("2.5%", "97.5%")] <- pr$intervals
+      attr(tab, "interval_method") <- pr$method
+      attr(tab, "bound_limited") <- pr$bound_limited
+    }
+    attr(tab, "interval_method") <- stats::setNames(attr(tab, "interval_method"), rownames(tab))
     return(tab)
   }
 
   # The step-selection backend withholds scale uncertainty by design, so it
-  # has no interval to profile. profile_sigma() still draws the likelihood.
-  if (identical(object$backend, "conditional_logit") && isTRUE(profile))
-    stop("Profile intervals for sigma are not available for conditional_logit ",
-         "fits, because step-selection scale uncertainty is not calibrated. ",
-         "Use profile_sigma() to view the log-likelihood across sigma.",
-         call. = FALSE)
+  # has no interval to profile. Warn and fall back to the ordinary table
+  # (limits NA) so the rest of the summary is still returned.
+  # profile_sigma() still draws the likelihood.
+  if (identical(object$backend, "conditional_logit") && isTRUE(profile)) {
+    warning("Profile intervals for sigma are not available for conditional_logit ",
+            "fits, because step-selection scale uncertainty is not calibrated. ",
+            "Scale limits are reported as NA. ",
+            "Use profile_sigma() to view the log-likelihood across sigma.",
+            call. = FALSE)
+    profile <- FALSE
+  }
 
   if (.msr_analytic_backend(object)) {
     tab <- .msr_profile_wald_table(object)
@@ -57,8 +71,17 @@ scale_ci_table <- function(object,
   methods <- ifelse(is.finite(tab$SE), "wald", "unavailable")
   names(methods) <- row.names(tab)
 
-  if (isTRUE(profile) && !is.null(object$diagnostics$radius_profile))
-    stop("Profile intervals are unavailable for a declared radius_grid. Inspect diagnostics(object)$radius_profile.", call. = FALSE)
+  # A declared radius grid replaces profiling with its candidate table. As for
+  # conditional_logit above, warn and return the ordinary table so the rest
+  # of the summary is still returned: hard radii keep NA limits, and smooth
+  # scales keep Wald limits conditional on the selected radii.
+  if (isTRUE(profile) && !is.null(object$diagnostics$radius_profile)) {
+    warning("Profile intervals are unavailable for a declared radius_grid. ",
+            "Hard-radius limits are reported as NA; any smooth-scale limits ",
+            "are Wald limits conditional on the selected radii. ",
+            "Inspect diagnostics(object)$radius_profile.", call. = FALSE)
+    profile <- FALSE
+  }
 
   if (!isTRUE(profile)) {
     attr(tab, "interval_method") <- methods
@@ -139,7 +162,9 @@ profile_scale_cache_key <- function(object,
                                     names = row.names(object$scale_est)) {
 
   key_payload <- list(
-    call = deparse(object$call, width.cutoff = 500L),
+    # Compact form: a do.call() fit inlines the model and inputs in its call,
+    # and deparsing them is slow. The payload below binds those data anyway.
+    call = deparse(.msr_compact_call(object$call), width.cutoff = 500L),
     kernel = object$kernel_inputs$kernel,
     min_D = min_D,
     max_D = object$max_D,
@@ -223,10 +248,26 @@ profile_sigma_intervals <- function(object,
                       ncol = 2,
                       dimnames = list(row.names(object$scale_est),
                                       c("2.5%", "97.5%")))
-  method <- rep("wald", n_covs)
+  # Exactly repeated parameter vectors reuse their likelihood across every
+  # covariate's search. A custom refit_fn might not be deterministic.
+  refit_cache <- if (is.null(object$opt_context$refit_fn)) new.env(parent = emptyenv())
+  method <- rep("profile-unresolved", n_covs)
   names(method) <- row.names(object$scale_est)
 
   for (idx in seq_len(n_covs)) {
+    # Zero-effect check: when the model without this covariate fits within
+    # the cutoff, every sigma in the search range is supported, so both
+    # limits are the search bounds. A reduced fit better than the stored
+    # optimum means the fit missed its optimum; the ordinary search runs then.
+    zero <- tryCatch(.msr_refit_zero_effect(object, idx, rbind(full_par),
+                                            bounds$lower, bounds$upper),
+                     error = function(e) NULL)
+    if (!is.null(zero) && zero$value < cutoff && zero$value >= mle_fit$value - 1e-3) {
+      intervals[idx, ] <- c(bounds$lower[idx], bounds$upper[idx]) *
+        object$kernel_inputs$unit_conv
+      method[idx] <- "profile_bound"
+      next
+    }
     prof <- try(
       profile_single_sigma(object = object,
                            fixed_index = idx,
@@ -235,7 +276,8 @@ profile_sigma_intervals <- function(object,
                            upper = bounds$upper,
                            cutoff = cutoff,
                            max_expand = max_expand,
-                           refine_steps = refine_steps),
+                           refine_steps = refine_steps,
+                           cache = refit_cache),
       silent = TRUE
     )
 
@@ -257,24 +299,27 @@ profile_single_sigma <- function(object,
                                  upper,
                                  cutoff,
                                  max_expand = 5,
-                                 refine_steps = 4) {
+                                 refine_steps = 4,
+                                 cache = NULL) {
 
   mle_sigma <- mle_fit$par_full[fixed_index]
-  cache <- new.env(parent = emptyenv())
+  points <- new.env(parent = emptyenv())
+  point <- .msr_refit_profile_point(object, fixed_index, lower, upper, cutoff,
+                                    cache = cache)
 
   eval_point <- function(candidate, start_full) {
-    key <- format(signif(candidate, 12), scientific = FALSE, trim = TRUE)
-    if (exists(key, envir = cache, inherits = FALSE)) {
-      return(get(key, envir = cache, inherits = FALSE))
+    key <- .msr_profile_point_key(candidate)
+    if (exists(key, envir = points, inherits = FALSE)) {
+      return(get(key, envir = points, inherits = FALSE))
     }
 
-    fit <- profile_eval(object = object,
-                        fixed_index = fixed_index,
-                        fixed_value = candidate,
-                        start_full = start_full,
-                        lower = lower,
-                        upper = upper)
-    assign(key, fit, envir = cache)
+    # A warm fit can establish support. Check the original start before
+    # rejecting a candidate or using its likelihood at a search bound.
+    bound <- candidate == lower[fixed_index] || candidate == upper[fixed_index]
+    fallback <- if (!identical(start_full[-fixed_index], mle_fit$par_full[-fixed_index]))
+      rbind(mle_fit$par_full)
+    fit <- point(candidate, rbind(start_full), fallback, force_fallback = bound)
+    if (.msr_refit_profile_ok(fit, cutoff)) assign(key, fit, envir = points)
     fit
   }
 
@@ -296,15 +341,81 @@ profile_single_sigma <- function(object,
                                    max_expand = max_expand,
                                    refine_steps = refine_steps)
 
-  list(
-    interval = c(lower_side$endpoint, upper_side$endpoint),
-    method = if (identical(lower_side$method, "profile") &&
-                 identical(upper_side$method, "profile")) {
-      "profile"
-    } else {
-      "profile_bound"
+  sides <- c(lower_side$method, upper_side$method)
+  method <- if ("profile-unresolved" %in% sides) "profile-unresolved" else
+    if ("profile_bound" %in% sides) "profile_bound" else "profile"
+  list(interval = c(lower_side$endpoint, upper_side$endpoint), method = method)
+}
+
+
+# A refit value is valid when it is finite and below the optimizer penalty
+# (kernel_scale_fn() returns 1e60 and profile_eval() 1e20 for failed refits).
+.msr_refit_profile_value_ok <- function(fit) {
+  is.list(fit) && is.numeric(fit$value) && length(fit$value) == 1L &&
+    is.finite(fit$value) && fit$value < 1e20
+}
+
+# Any valid refit value bounds the profile from above, so a value below the
+# cutoff places sigma inside the interval whatever the optimizer code. A value
+# at or above the cutoff can end the interval only when its refit converged,
+# or when a restart from it could not lower the value (`settled`).
+.msr_refit_profile_ok <- function(fit, cutoff) {
+  .msr_refit_profile_value_ok(fit) &&
+    (fit$value < cutoff || isTRUE(fit$convergence == 0L) || isTRUE(fit$settled))
+}
+
+# Mark a restart that did not lower the value of an unconverged refit beyond
+# a relative 1e-6 as settled.
+.msr_settle_refit <- function(fit, again) {
+  if (.msr_refit_profile_value_ok(again) && !isTRUE(again$convergence == 0L) &&
+      again$value >= fit$value - 1e-6 * max(1, abs(fit$value)))
+    again$settled <- TRUE
+  again
+}
+
+# Keep the usable refit with the lower value.
+.msr_better_refit <- function(fit, other, cutoff) {
+  if (.msr_refit_profile_ok(other, cutoff) &&
+      (!.msr_refit_profile_ok(fit, cutoff) || other$value < fit$value)) other else fit
+}
+
+# Point solver for the refit backend, shared by summary(profile = TRUE) and
+# profile_sigma(method = "profile"). The returned function fixes scale
+# `fixed_index` at `candidate` and refits every other free parameter from each
+# row of `starts`, keeping the usable refit with the lowest value. Rows of
+# `fallback` are tried as well when no start gives a usable value below the
+# cutoff, or always with `force_fallback = TRUE`. L-BFGS-B often ends refit
+# likelihoods with code 52, an abnormal line search, including when it starts
+# at a minimum. So an unconverged value at or above the cutoff gets one
+# restart from its own end point, and a restart that cannot lower it confirms
+# the point (`settled`).
+.msr_refit_profile_point <- function(object, fixed_index, lower, upper, cutoff,
+                                     control = list(maxit = 250), cache = NULL) {
+  evaluate <- function(candidate, start)
+    profile_eval(object, fixed_index, candidate, start, lower, upper, control, cache)
+  function(candidate, starts, fallback = NULL, force_fallback = FALSE) {
+    # Starts that differ only in the fixed coordinates are the same start.
+    free <- setdiff(seq_len(ncol(starts)), fixed_index)
+    starts <- if (length(free)) {
+      starts[!duplicated(starts[, free, drop = FALSE]), , drop = FALSE]
+    } else starts[1L, , drop = FALSE]
+    fit <- NULL
+    for (i in seq_len(nrow(starts))) {
+      other <- evaluate(candidate, starts[i, ])
+      fit <- if (is.null(fit)) other else .msr_better_refit(fit, other, cutoff)
     }
-  )
+    if (!is.null(fallback) && nrow(fallback) &&
+        (force_fallback || !.msr_refit_profile_ok(fit, cutoff) || fit$value >= cutoff)) {
+      for (i in seq_len(nrow(fallback)))
+        fit <- .msr_better_refit(fit, evaluate(candidate, fallback[i, ]), cutoff)
+    }
+    if (.msr_refit_profile_value_ok(fit) && fit$value >= cutoff &&
+        !isTRUE(fit$convergence == 0L)) {
+      fit <- .msr_better_refit(fit, .msr_settle_refit(fit, evaluate(candidate, fit$par_full)),
+                               cutoff)
+    }
+    fit
+  }
 }
 
 
@@ -319,7 +430,8 @@ profile_sigma_side <- function(direction,
                                factor = 1.5) {
 
   tol <- sqrt(.Machine$double.eps)
-  if (abs(mle_sigma - boundary) <= tol) {
+  unresolved <- list(endpoint = NA_real_, method = "profile-unresolved")
+  if (mle_sigma == boundary) {
     return(list(endpoint = boundary, method = "profile_bound"))
   }
 
@@ -327,9 +439,7 @@ profile_sigma_side <- function(direction,
   inside_fit <- mle_fit
   candidate <- next_profile_point(mle_sigma, boundary, direction, factor)
 
-  if (abs(candidate - inside_value) <= tol) {
-    return(list(endpoint = boundary, method = "profile_bound"))
-  }
+  if (candidate == inside_value) candidate <- boundary
 
   outside_value <- NA_real_
   outside_fit <- NULL
@@ -337,7 +447,8 @@ profile_sigma_side <- function(direction,
   for (step in seq_len(max_expand)) {
     fit <- eval_point(candidate, inside_fit$par_full)
 
-    if (!is.finite(fit$value) || fit$value >= cutoff) {
+    if (!.msr_refit_profile_ok(fit, cutoff)) return(unresolved)
+    if (fit$value >= cutoff) {
       outside_value <- candidate
       outside_fit <- fit
       break
@@ -346,21 +457,20 @@ profile_sigma_side <- function(direction,
     inside_value <- candidate
     inside_fit <- fit
 
-    if (abs(candidate - boundary) <= tol) {
+    if (candidate == boundary) {
       return(list(endpoint = boundary, method = "profile_bound"))
     }
 
     next_candidate <- next_profile_point(candidate, boundary, direction, factor)
-    if (abs(next_candidate - candidate) <= tol) {
-      return(list(endpoint = boundary, method = "profile_bound"))
-    }
-    candidate <- next_candidate
+    candidate <- if (next_candidate == candidate) boundary else next_candidate
   }
 
   if (is.null(outside_fit)) {
     boundary_fit <- eval_point(boundary, inside_fit$par_full)
-    if (is.finite(boundary_fit$value) && boundary_fit$value >= cutoff) {
+    if (!.msr_refit_profile_ok(boundary_fit, cutoff)) return(unresolved)
+    if (boundary_fit$value >= cutoff) {
       outside_value <- boundary
+      outside_fit <- boundary_fit
     } else {
       return(list(endpoint = boundary, method = "profile_bound"))
     }
@@ -373,11 +483,15 @@ profile_sigma_side <- function(direction,
     }
 
     mid_fit <- eval_point(mid, inside_fit$par_full)
-    if (is.finite(mid_fit$value) && mid_fit$value < cutoff) {
+    if (!.msr_refit_profile_ok(mid_fit, cutoff) && !identical(inside_fit$par_full, outside_fit$par_full))
+      mid_fit <- eval_point(mid, outside_fit$par_full)
+    if (!.msr_refit_profile_ok(mid_fit, cutoff)) return(unresolved)
+    if (mid_fit$value < cutoff) {
       inside_value <- mid
       inside_fit <- mid_fit
     } else {
       outside_value <- mid
+      outside_fit <- mid_fit
     }
   }
 
@@ -386,12 +500,18 @@ profile_sigma_side <- function(direction,
 }
 
 
+# One profile refit: hold `fixed_index` at `fixed_value` and minimize over the
+# other parameters with L-BFGS-B from `start_full`. `control` goes to optim().
+# With a `cache` environment, exactly repeated parameter vectors reuse their
+# likelihood (kernel_scale_fn() is deterministic for a given vector).
 profile_eval <- function(object,
                          fixed_index,
                          fixed_value,
                          start_full,
                          lower,
-                         upper) {
+                         upper,
+                         control = list(maxit = 250),
+                         cache = NULL) {
 
   total_params <- seq_along(start_full)
   free_index <- total_params[-fixed_index]
@@ -403,6 +523,11 @@ profile_eval <- function(object,
                                  fixed_index = fixed_index,
                                  par_free = par_free,
                                  fixed_value = fixed_value)
+    key <- if (!is.null(cache)) paste(sprintf("%a", as.double(full_par)), collapse = ",")
+    if (!is.null(key)) {
+      hit <- cache[[key]]
+      if (!is.null(hit)) return(hit)
+    }
 
     value <- try(withCallingHandlers(
       kernel_scale_fn(par = full_par,
@@ -418,11 +543,10 @@ profile_eval <- function(object,
       }
     ), silent = TRUE)
 
-    if (inherits(value, "try-error") || !is.finite(value)) {
-      return(1e20)
-    }
-
-    as.numeric(value)[1]
+    value <- if (inherits(value, "try-error") || !is.finite(value)) 1e20 else
+      as.numeric(value)[1]
+    if (!is.null(key)) assign(key, value, envir = cache)
+    value
   }
 
   if (length(free_index) == 0) {
@@ -444,7 +568,7 @@ profile_eval <- function(object,
           lower = lower[free_index],
           upper = upper[free_index],
           method = "L-BFGS-B",
-          control = list(maxit = 250)),
+          control = control),
     silent = TRUE
   )
 

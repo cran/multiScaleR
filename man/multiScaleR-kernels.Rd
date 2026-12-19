@@ -151,6 +151,14 @@ weight within about 644 m, while the line-based 90\% distance is about
 74\% of the weight. A hard-radius covariate reports its radius under either
 definition. Always state the definition and the share of weight you report.
 
+The planar view also shows where a kernel draws its weight. A ring's total
+weight is the cell weight times a count of cells that rises with distance,
+so it peaks at \code{d} = sigma under the Gaussian and negative exponential
+kernels. With sigma = 300 m, only about 39\% of a Gaussian kernel's planar
+weight lies within 300 m of the point. A fixed buffer gives every cell the
+same weight, so its outermost ring carries the most, a pull toward the edge
+of the window that Huck et al. (2025) call \emph{focal area bias}.
+
 Both definitions describe the ideal, continuous kernel on an unbounded
 plane. They ignore truncation at \code{max_D}, raster edges, missing cells, and
 cell geometry, so the share of weight held by the cells actually extracted
@@ -192,6 +200,13 @@ less of the kernel weight than the ideal kernel describes. If an estimate
 comes back near \code{max_D}, increase \code{max_D}, run \code{\link[=kernel_prep]{kernel_prep()}} again, and
 refit. Do not shrink a scientifically chosen \code{max_D} only to save memory.
 \code{\link[=estimate_multiscale_ram]{estimate_multiscale_ram()}} describes leaner preparation options.
+
+Sometimes an estimate follows \code{max_D} outward each time you enlarge it.
+Distance weighting can turn the humped correlation-by-scale curve of a
+buffer analysis into a saturating one (Aue et al. 2012). If the profile
+from \code{\link[=profile_sigma]{profile_sigma()}} rises toward the upper limit, or levels off there,
+without an interior peak, report the profile and describe the scale as
+broad rather than reporting the value at the limit as an estimate.
 }
 
 \section{Functions that use kernels}{
@@ -208,6 +223,16 @@ refit. Do not shrink a scientifically chosen \code{max_D} only to save memory.
 }
 }
 
+\references{
+Aue, B., Ekschmitt, K., Hotes, S., & Wolters, V. (2012). Distance weighting
+avoids erroneous scale effects in species-habitat models. \emph{Methods in
+Ecology and Evolution}, 3(1), 102-111. \doi{10.1111/j.2041-210x.2011.00130.x}
+
+Huck, J. J., Dennis, M., & Labib, S. M. (2025). Addressing bias in the use
+of buffers for focal and geographically weighted analyses. \emph{International
+Journal of Geographical Information Science}, 39(6), 1183-1202.
+\doi{10.1080/13658816.2024.2440048}
+}
 \seealso{
 \itemize{
 \item \code{vignette("v02-user-guide", package = "multiScaleR")} for kernel plots,

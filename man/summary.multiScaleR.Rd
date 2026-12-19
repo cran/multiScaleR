@@ -28,8 +28,12 @@ report. Its elements:
 \itemize{
 \item \code{opt_scale}: data frame with one row per optimized covariate and columns
 \code{Mean} (estimated sigma, map units), \code{SE}, \verb{2.5\%}, and \verb{97.5\%}. Its
-\code{interval_method} attribute records \code{"wald"} or \code{"profile"} for each
-row.
+\code{interval_method} attribute records how each row's limits were found,
+such as \code{"wald"}, \code{"log_wald"}, \code{"profile"}, or \code{"unavailable"}.
+Profile limits that reach a search bound are labeled \code{"profile_bound"}
+by the default refit backend and \code{"profile-bound-limited"} by the
+analytic and joint mixed backends. A row with an unresolved endpoint
+has \code{NA} for that endpoint and uses \code{"profile-unresolved"}.
 \item \code{opt_shape}: the same table for the shape parameter under
 \code{kernel = "expow"}, otherwise \code{NULL}.
 \item \code{opt_dist_1d}: distances in map units, with columns \code{Mean}, \verb{2.5\%}, and
@@ -45,7 +49,7 @@ through version 0.7.3).
 \item \code{dimension}: the selected definition, \code{"2d"} or \code{"1d"}.
 \item \code{prob}: the cumulative weight proportion used for the distances.
 \item \code{fitted_mod}: the model refit at the estimated scales (\code{opt_mod} of the
-fit).
+fit, or the native \code{survival} model inside an \code{amt} wrapper).
 \item \code{kernel}: the kernel name.
 \item \code{hard_radius}: names of covariates whose scale is a hard radius.
 \item \code{diagnostics}, \code{warn_message}, \code{next_run}, \code{call}: copied from the fit;
@@ -70,8 +74,7 @@ when to use each definition and for the formulas.
 Kernel-scale limits default to Wald intervals from the Hessian. For
 hard-radius landscape and unweighted surface metrics, and every radius
 estimated under \code{kernel = "fixed"}, Hessian standard errors and Wald limits
-are shown as \code{NA}; use \code{profile = TRUE} for profile-likelihood limits. An
-error during profiling is reported rather than returning invalid limits.
+are shown as \code{NA}. Set \code{profile = TRUE} for profile-likelihood limits.
 
 Set \code{dimension = "1d"} to keep the original \code{opt_dist} and \code{opt_distance}
 values in existing scripts. For extraction that does not depend on the
@@ -82,31 +85,68 @@ can change the realized weight in the prepared data.
 }
 
 \section{Profile-likelihood intervals}{
-The default refit backend caches profile results during the current R
-session; the analytic backends recompute them. Set
-\code{options(multiScaleR.profile_cache_max_bytes = 64 * 1024^2)} to bound the
-retained cache entries (64 MiB by default), or set it to zero to disable
-caching and clear retained entries at the next profile request. Oversized
-entries and custom refits are computed without the cache. A failure to
-store a cache key warns and computes the same intervals directly, while
-numerical profile failures still raise errors. The returned refit scale
-table records cache availability in its \code{profile_cache} attribute. The
-option bounds retained entries, not temporary key construction or the
-memory used by the numerical profile.
+A profile-likelihood interval for sigma holds the values whose
+log-likelihood, with the model's other parameters refitted, stays within
+1.92 units of the maximum (half the 95\% chi-square quantile with one degree
+of freedom). The search starts at the estimate and moves outward on each
+side until it first leaves the cutoff, then locates the crossing, so each
+limit bounds the supported range next to the estimate. A second supported
+range farther out can be missed. \code{\link[=profile_sigma]{profile_sigma()}} draws the whole curve.
+
+The \code{interval_method} attribute of \code{opt_scale} labels each row:
+\itemize{
+\item \code{"profile"}: both limits were located.
+\item \code{"profile_bound"} (default refit backend) or \code{"profile-bound-limited"}
+(analytic and joint mixed backends): the log-likelihood stays within the
+cutoff all the way to \code{min_D} or \code{max_D}, so that limit is the search
+bound, not a confidence limit. Increase \code{max_D} in \code{\link[=kernel_prep]{kernel_prep()}} and
+refit before you rely on it.
+\item \code{"profile-unresolved"}: no refit could settle a limit, so it is \code{NA}.
+Draw that covariate with \code{\link[=profile_sigma]{profile_sigma()}}, then refit with more starting
+values or a wider search range before you report it.
+}
+
+Refits that stop early are restarted, and values at or above the cutoff are
+rechecked from the original starting values. Before it searches, the model
+is refit with the covariate's terms set to zero. When that model lies within
+the cutoff, every sigma in the search range is supported, both limits are
+the search bounds, and no search is needed (\code{\link[=profile_sigma]{profile_sigma()}} lists when
+this check applies). Some problems stop with an error instead of giving an
+\code{NA} limit, for example a stored call that cannot be refitted, or a profile
+refit that finds a higher likelihood than the fit, which means the fit
+missed a better optimum. Refit with additional starts in those cases.
+
+Completed intervals are cached for the R session.
+\code{options(multiScaleR.profile_cache_max_bytes = 64 * 1024^2)} sets the limit
+(64 MiB by default), and \code{0} disables the cache.
+
+Two kinds of fit have no profile intervals. For a fit with a declared
+\code{radius_grid} (see \code{\link[=multiScale_optim]{multiScale_optim()}}), \code{profile = TRUE} warns and
+returns the summary with the ordinary limits: \code{NA} for the hard radii and
+Wald limits, conditional on the selected radii, for any smooth scale.
+Inspect \code{diagnostics(object)$radius_profile} for the candidate
+likelihoods. For \code{backend = "conditional_logit"}, scale uncertainty is not
+calibrated, so \code{profile = TRUE} warns and returns \code{NA} scale limits; use
+\code{\link[=profile_sigma]{profile_sigma()}} to view the log-likelihood across sigma.
 }
 
 \section{Analytic backends}{
 For \code{backend = "profile_glm"} or \code{"joint_nb2"}, default scale limits use
 joint information on the log scale and are omitted when the
-identifiability checks fail (see \link{multiScaleR-fitting-methods}). A returned
+identifiability checks fail (see \link{multiScaleR-fitting-methods}).
+\code{backend = "joint_mixed"} reports the same log-scale Wald limits from its
+joint Hessian, one scale at a time. A returned
 Wald interval describes the local curvature around the selected optimum
 and can extend beyond the searched scale range. Coverage can fall below the
 nominal level even for an interior fit, so inspect the likelihood over the
 admissible range when scale inference matters.
 
-With \code{profile = TRUE}, the analytic summary follows the connected
-likelihood region around the fitted scale, and an endpoint at a search
-bound is labeled bound-limited. For a supported one-scale NB2 fit,
+With \code{profile = TRUE}, the analytic and \code{"joint_mixed"} summaries follow
+the connected likelihood region around the fitted scale, and an endpoint
+at a search bound is labeled bound-limited. A \code{"joint_mixed"} profile
+refits the native \code{glmmTMB} model at each candidate sigma and reports
+limits for every scale, including one whose standard error is withheld
+(see \link{multiScaleR-fitting-methods}). For a supported one-scale NB2 fit,
 \code{\link[=scale_inference]{scale_inference()}} checks the full range and reports the regions it
 detects. If a full-range profile suggests a competing optimum, compare
 additional starts, including both bounds. The printed coefficient summary

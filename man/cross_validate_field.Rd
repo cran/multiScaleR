@@ -65,11 +65,16 @@ the field SD are estimated in every fold, as is the observation
 dispersion for Gaussian, NB2, and Gamma models.}
 
 \item{kernel_inputs}{Optional \code{multiScaleR_data} object from
-\code{\link[=kernel_prep]{kernel_prep()}} with the cell-level data kept and row names matching
-\code{data}. The default \code{NULL} fits a field model without estimating scales.
-When it is supplied, each fold also estimates the scales of the
-optimized covariates that appear in \code{formula} (list them with
-\code{\link[=msr_vars]{msr_vars()}}) by refitting the field model.}
+\code{\link[=kernel_prep]{kernel_prep()}} with row names matching \code{data}. It must keep the
+cell-level data (\code{store_cell_data = TRUE}, the default) or, for a lean
+object (\code{store_cell_data = FALSE}), hold bins prepared with
+\code{bin_domain = "envelope"}. Both give the same results, to rounding
+error, and lean objects cannot use \code{radius_grid}. The default \code{NULL}
+fits a field model without estimating scales. When it is supplied, each
+fold also estimates the scales of the optimized covariates that appear in
+\code{formula} (list them with \code{\link[=msr_vars]{msr_vars()}}) by refitting the field model. A
+fitted \code{multiScaleR} object also works, in which case its stored inputs
+are reused, not its fitted scales.}
 
 \item{optim_args}{Named list of extra \code{\link[=multiScale_optim]{multiScale_optim()}} arguments for the
 scale fit, used only with \code{kernel_inputs}. The default is an empty list.
@@ -161,9 +166,13 @@ the highest likelihood is used, and the outcome of each start is kept.
 With few locations in a training fold, the field's standard deviation and
 range are often weakly identified, and the two Gaussian starts can stop at
 different points of a nearly flat likelihood. Those folds fail by design
-("starts disagree") rather than report one arbitrary solution. Use more
-locations per fold, or fewer folds, and inspect \code{audit_dir} to see how far
-apart the starts ended.
+("starts disagree") rather than report one arbitrary solution. This can
+also happen when the response has little spatial structure left after the
+fixed predictors, because the range of a field whose SD is near zero is
+poorly identified. Use more locations per fold, or fewer folds, and inspect
+\code{audit_dir} to see how far apart the starts ended. When any fold fails,
+the function gives one warning with the number of failed folds and their
+first distinct reasons, and \code{errors} keeps the stage and message of each.
 }
 
 \section{Build folds for a field model}{

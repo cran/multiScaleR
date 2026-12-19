@@ -236,6 +236,9 @@ p[c("group", "threshold", "estimate", "mcse", "precision_target_met")]
 #                              priors = priors, method = "laplace",
 #                              laplace_draws = 2000, seed = 527001)
 # fast_fit$diagnostics                      # numerical checks only
+# fast_sum <- summary(fast_fit)             # a message names the exploratory parts
+# fast_sum$group_sd_caution                 # group SDs to treat as exploratory
+# fast_sum$dispersion_caution               # the NB2 size, too
 # diagnose_bayes_laplace(fast_fit, thresholds = list(habitat = c(150, 350)),
 #                        candidates = 65536, seed = 127)$probabilities
 #                                           # "unresolved" means not checked

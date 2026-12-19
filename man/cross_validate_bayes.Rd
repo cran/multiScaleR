@@ -35,9 +35,11 @@ observations share one prepared point.}
 
 \item{kernel_inputs}{Prepared landscape inputs from \code{\link[=kernel_prep]{kernel_prep()}} or
 \code{\link[=kernel_prep_by_group]{kernel_prep_by_group()}}. For the default training-only rebinning,
-prepare kernel means with \code{bin = TRUE} and \code{store_cell_data = TRUE} (both
-defaults of \code{\link[=kernel_prep]{kernel_prep()}}). Weighted SQ and fixed-radius metrics also
-use the raw cells.}
+prepare kernel means with \code{bin = TRUE} and either keep the cells with
+\code{store_cell_data = TRUE} (both defaults of \code{\link[=kernel_prep]{kernel_prep()}}) or prepare
+lean inputs with \code{store_cell_data = FALSE} and
+\code{bin_domain = "envelope"}. Weighted SQ and fixed-radius metrics also use
+the raw cells.}
 
 \item{folds}{Uniquely named list of splits. Each split holds nonempty,
 disjoint character vectors \code{analysis} and \code{assessment} of row names of
@@ -89,8 +91,15 @@ to reduce the simulation error of the average over new groups. See
 
 \item{bin_reference}{\code{"training"} (default) computes the representative
 bin distances from the unique analysis points of each fold and freezes
-them for its assessment points. Use \code{"fixed"} only when the supplied bins
-were fixed independently of all analysis and assessment data.}
+them for its assessment points. It needs the raw cells or lean inputs
+prepared with \code{bin_domain = "envelope"}, which store each point's
+distance sums and cell counts by bin, and both give the same bins. It
+refuses other inputs prepared with \code{store_cell_data = FALSE}, such as
+lean inputs from \code{\link[=kernel_prep_by_group]{kernel_prep_by_group()}} with the default
+\code{bin_domain = "observed"}. \code{"fixed"} uses the prepared bin distances as
+given, so any lean inputs of kernel means work with it. Use \code{"fixed"}
+only when the supplied bins were fixed independently of all analysis and
+assessment data.}
 
 \item{seed}{Optional positive integer seed. It generates distinct fitting
 and scoring seeds for every fold, and your own random-number state is
@@ -187,7 +196,10 @@ precision. Laplace and marginal scores inherit the limits of their
 approximation and its checks. Importance-corrected fits are scored with
 their normalized candidate weights. Passing numerical checks does not
 establish predictive calibration. Every fold runs the full fitting
-method, so a run takes about as long as one fit per fold.
+method, so a run takes about as long as one fit per fold. When any fold
+is not scored, the function returns the result and gives one warning that
+counts the failed folds and quotes their first distinct reasons. Read
+\code{errors} for the stage and message of every failed fold.
 }
 
 \section{Compare models}{
@@ -219,8 +231,8 @@ folds <- grouped_cv_folds(rep(1:2, length.out = nrow(landscape_counts)),
 
 # Very short slice chains keep this example quick. With the posterior
 # package installed, they usually fail the diagnostics, so the folds are
-# marked "diagnostic_failed" and the pooled score is NA. Use the default
-# chains and iter in an analysis.
+# marked "diagnostic_failed", the pooled score is NA, and a warning says
+# so. Use the default chains and iter in an analysis.
 cv <- cross_validate_bayes(counts ~ land1, landscape_counts, inputs, folds,
                            family = "poisson",
                            priors = list(scale_median = 300),

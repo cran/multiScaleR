@@ -212,6 +212,49 @@ data.frame(observed = features(dat$count),
            median   = apply(sims, 1, median),
            upper    = apply(sims, 1, quantile, 0.975))
 
+## ----community-data-----------------------------------------------------------
+community_cache <- readRDS(system.file("extdata", "cache-bayesian-community.rds",
+                                       package = "multiScaleR"))
+comm <- community_cache$data          # one row per species and site
+head(comm, 3)
+community_cache$truth                 # trait, simulated sigma (m), total count
+
+## ----community-truth, include = FALSE-----------------------------------------
+truth <- community_cache$truth
+
+## ----community-fit, eval = FALSE----------------------------------------------
+# fit_comm <- multiScale_bayes(
+#   count ~ 0 + species + species:hab,             # own intercept and slope per species
+#   inputs_comm, comm,                             # inputs_comm: kernel_prep() at the 80 sites
+#   scales = list(hab = ~ trait + (1 | species)),  # trait trend plus species scatter
+#   row_id = "site", family = "poisson",
+#   priors = list(scale_median = 100),
+#   method = "sample", chains = 4, iter = 2000, warmup = 1000, seed = 3101,
+#   cores = 4                                      # four chains at once; needs processx
+# )
+
+## ----community-read, eval = FALSE---------------------------------------------
+# sm <- summary(fit_comm)
+# sm$scale_coefficients$hab[c("coefficient", "median", "lower", "upper")]
+# sm$group_sd$log_scale_group_sd[c("term", "median", "lower", "upper")]
+# posterior_scales(fit_comm)[c("group", "median", "lower", "upper")]
+
+## ----community-read-show, echo = FALSE----------------------------------------
+community_cache$scale_coefficients    # a and b, log meters
+community_cache$tau                   # tau
+community_cache$species_scales        # sigma for each species, in meters
+
+## ----community-read-values, include = FALSE-----------------------------------
+coef_comm <- community_cache$scale_coefficients
+a_row <- coef_comm[coef_comm$coefficient == "(Intercept)", ]
+b_row <- coef_comm[coef_comm$coefficient == "trait", ]
+tau_row <- community_cache$tau
+ps_comm <- community_cache$species_scales
+covered <- sum(ps_comm$lower <= truth$sigma & truth$sigma <= ps_comm$upper)
+sens <- community_cache$sensitivity
+tau_1 <- sens[sens$coefficient == "tau" & sens$scale_group_sd == 1, ]
+b_1 <- sens[sens$coefficient == "trait" & sens$scale_group_sd == 1, ]
+
 ## ----quick-reference, eval = FALSE--------------------------------------------
 # # 1. Prepare binned inputs and look at the priors
 # inputs <- kernel_prep(pts = pts, raster_stack = land_rast, max_D = 1700,
@@ -251,4 +294,17 @@ data.frame(observed = features(dat$count),
 # summary(bfit)$group_sd$log_scale_group_sd   # tau, spread of log sigma
 # summary(bfit)$group_sd$response_group_sd    # spread of site intercepts
 # replicated <- simulate(bfit, nsim = 200, seed = 94)   # predictive check
+# 
+# # 4. Let the scale differ among species (one row per species and site)
+# fit_comm <- multiScale_bayes(
+#   count ~ 0 + species + species:hab, inputs_comm, comm,
+#   scales = list(hab = ~ trait + (1 | species)),
+#   row_id = "site", family = "poisson",
+#   priors = list(scale_median = 100),        # refit with scale_group_sd = 1 too
+#   method = "sample", chains = 4, iter = 2000, warmup = 1000, seed = 3101,
+#   cores = 4
+# )
+# summary(fit_comm)$scale_coefficients$hab          # a (Intercept) and b (trait)
+# summary(fit_comm)$group_sd$log_scale_group_sd     # tau, scatter around the trend
+# posterior_scales(fit_comm)                        # sigma for each species
 

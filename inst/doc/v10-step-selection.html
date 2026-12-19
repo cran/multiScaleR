@@ -356,13 +356,15 @@ coefficients</a></li>
 curves</a></li>
 <li><a href="#predict-choice-probabilities-and-relative-scores" id="toc-predict-choice-probabilities-and-relative-scores"><span class="toc-section-number">6</span> Predict choice probabilities and
 relative scores</a></li>
-<li><a href="#score-the-model-on-held-out-choice-sets" id="toc-score-the-model-on-held-out-choice-sets"><span class="toc-section-number">7</span> Score the model on held-out choice
+<li><a href="#map-the-relative-selection-score" id="toc-map-the-relative-selection-score"><span class="toc-section-number">7</span> Map the relative selection
+score</a></li>
+<li><a href="#score-the-model-on-held-out-choice-sets" id="toc-score-the-model-on-held-out-choice-sets"><span class="toc-section-number">8</span> Score the model on held-out choice
 sets</a></li>
-<li><a href="#current-restrictions" id="toc-current-restrictions"><span class="toc-section-number">8</span> Current restrictions</a></li>
-<li><a href="#quick-reference" id="toc-quick-reference"><span class="toc-section-number">9</span> Quick reference</a>
+<li><a href="#current-restrictions" id="toc-current-restrictions"><span class="toc-section-number">9</span> Current restrictions</a></li>
+<li><a href="#quick-reference" id="toc-quick-reference"><span class="toc-section-number">10</span> Quick reference</a>
 <ul>
-<li><a href="#summary-of-key-functions" id="toc-summary-of-key-functions"><span class="toc-section-number">9.1</span> Summary of key functions</a></li>
-<li><a href="#see-also" id="toc-see-also"><span class="toc-section-number">9.2</span> See also</a></li>
+<li><a href="#summary-of-key-functions" id="toc-summary-of-key-functions"><span class="toc-section-number">10.1</span> Summary of key functions</a></li>
+<li><a href="#see-also" id="toc-see-also"><span class="toc-section-number">10.2</span> See also</a></li>
 </ul></li>
 </ul>
 </div>
@@ -627,11 +629,52 @@ ratios between rows carry meaning. <code>type = &quot;link&quot;</code> returns
 its logarithm. Standard errors are available with
 <code>se.fit = TRUE, uncertainty = &quot;conditional&quot;</code>. They hold sigma
 fixed.</p>
-<p>A raster has no choice sets, so a map can show the link or the
-relative score only.</p>
 </div>
-<div id="score-the-model-on-held-out-choice-sets" class="section level1" number="7">
-<h1><span class="header-section-number">7</span> Score the model on
+<div id="map-the-relative-selection-score" class="section level1" number="7">
+<h1><span class="header-section-number">7</span> Map the relative
+selection score</h1>
+<p>A raster has no choice sets, so a map can show the link or the
+relative score only. Build the map in two steps. First,
+<code>kernel_scale.raster()</code> smooths the forest layer at the
+estimated sigma and standardizes it with the training mean and standard
+deviation. Second, <code>terra::predict()</code> applies the fitted
+coefficients to every cell.</p>
+<p><code>kernel_scale.raster()</code> also adds a constant layer for
+each model term that is not a raster. Here those are step length, set to
+0 by default, and the choice-set ID, set to the first fitted ID.
+<code>survival</code> needs a fitted ID before it will predict, but with
+<code>reference = &quot;zero&quot;</code> the ID does not change the map. Use
+<code>site_values</code> to hold step length at another value, for
+example <code>site_values = list(sl_km = 0.1)</code>.</p>
+<div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="co"># Smoothed, standardized forest plus constant sl_km and step_id layers</span></span>
+<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a>map_stack <span class="ot">&lt;-</span> <span class="fu">kernel_scale.raster</span>(forest, <span class="at">multiScaleR =</span> opt,</span>
+<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a>                                 <span class="at">scale_center =</span> <span class="cn">TRUE</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a><span class="fu">names</span>(map_stack)</span>
+<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a><span class="co">#&gt; [1] &quot;forest&quot;  &quot;sl_km&quot;   &quot;step_id&quot;</span></span>
+<span id="cb8-6"><a href="#cb8-6" tabindex="-1"></a></span>
+<span id="cb8-7"><a href="#cb8-7" tabindex="-1"></a><span class="co"># exp(linear predictor) with no centering: a relative selection score</span></span>
+<span id="cb8-8"><a href="#cb8-8" tabindex="-1"></a>rss_map <span class="ot">&lt;-</span> terra<span class="sc">::</span><span class="fu">predict</span>(map_stack, opt<span class="sc">$</span>opt_mod,</span>
+<span id="cb8-9"><a href="#cb8-9" tabindex="-1"></a>                          <span class="at">type =</span> <span class="st">&quot;risk&quot;</span>, <span class="at">reference =</span> <span class="st">&quot;zero&quot;</span>, <span class="at">na.rm =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb8-10"><a href="#cb8-10" tabindex="-1"></a><span class="fu">plot</span>(rss_map)</span></code></pre></div>
+<div class="float">
+<img role="img" aria-label="Relative selection score for forest at the estimated sigma, with step length held at 0." src="data:image/png;base64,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" alt="Relative selection score for forest at the estimated sigma, with step length held at 0." />
+<div class="figcaption"><strong><em>Relative selection score for forest
+at the estimated sigma, with step length held at 0.</em></strong></div>
+</div>
+<p><strong>How to read this map:</strong> Each cell holds the relative
+selection score of a step ending there, compared with a step ending
+where kernel-weighted forest is at its training mean. A cell with a
+value of 2 is twice as likely to be chosen as such a step, when both are
+equally reachable. The map does not account for how far the animal must
+travel to reach a cell, and it is not a map of space use. Use
+<code>type = &quot;lp&quot;</code> for the log of the same score.</p>
+<p>If you fitted the starting model with <code>amt::fit_clogit()</code>,
+<code>opt$opt_mod</code> is the <code>amt</code> wrapper, which has no
+<code>predict()</code> method. Pass the native model inside it,
+<code>opt$opt_mod$model</code>, to <code>terra::predict()</code>.</p>
+</div>
+<div id="score-the-model-on-held-out-choice-sets" class="section level1" number="8">
+<h1><span class="header-section-number">8</span> Score the model on
 held-out choice sets</h1>
 <p>Cross-validation asks whether the model predicts steps it did not
 see. <code>grouped_cv_folds()</code> assigns whole choice sets to folds,
@@ -639,28 +682,28 @@ and <code>cross_validate_clogit()</code> refits sigma and the
 coefficients on the training sets in each fold before scoring the
 held-out sets. With several animals, group the folds by animal to test
 transfer to new individuals.</p>
-<div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="co"># Four folds. All rows of a choice set stay together</span></span>
-<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a>folds <span class="ot">&lt;-</span> <span class="fu">grouped_cv_folds</span>(df<span class="sc">$</span>step_id, <span class="at">k =</span> <span class="dv">4</span>)</span>
-<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a></span>
-<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a><span class="co"># Reference model: step length only, no landscape covariate</span></span>
-<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a>cv_move <span class="ot">&lt;-</span> <span class="fu">cross_validate_clogit</span>(case_ <span class="sc">~</span> sl_km <span class="sc">+</span> <span class="fu">strata</span>(step_id),</span>
-<span id="cb8-6"><a href="#cb8-6" tabindex="-1"></a>                                 <span class="at">data =</span> df, <span class="at">folds =</span> folds)</span>
-<span id="cb8-7"><a href="#cb8-7" tabindex="-1"></a></span>
-<span id="cb8-8"><a href="#cb8-8" tabindex="-1"></a><span class="co"># Forest model: sigma is estimated again within every training fold</span></span>
-<span id="cb8-9"><a href="#cb8-9" tabindex="-1"></a>cv_forest <span class="ot">&lt;-</span> <span class="fu">cross_validate_clogit</span>(case_ <span class="sc">~</span> forest <span class="sc">+</span> sl_km <span class="sc">+</span> <span class="fu">strata</span>(step_id),</span>
-<span id="cb8-10"><a href="#cb8-10" tabindex="-1"></a>                                   <span class="at">data =</span> df, <span class="at">folds =</span> folds,</span>
-<span id="cb8-11"><a href="#cb8-11" tabindex="-1"></a>                                   <span class="at">kernel_inputs =</span> inputs)</span>
-<span id="cb8-12"><a href="#cb8-12" tabindex="-1"></a></span>
-<span id="cb8-13"><a href="#cb8-13" tabindex="-1"></a><span class="fu">cv_tab</span>(<span class="fu">list</span>(<span class="at">movement =</span> cv_move, <span class="at">forest =</span> cv_forest),</span>
-<span id="cb8-14"><a href="#cb8-14" tabindex="-1"></a>       <span class="at">metric =</span> <span class="st">&quot;neg_log_score&quot;</span>)[, <span class="fu">c</span>(<span class="st">&quot;Modnames&quot;</span>, <span class="st">&quot;Score&quot;</span>, <span class="st">&quot;Delta&quot;</span>, <span class="st">&quot;N_scored&quot;</span>)]</span>
-<span id="cb8-15"><a href="#cb8-15" tabindex="-1"></a><span class="co">#&gt;   Modnames    Score     Delta N_scored</span></span>
-<span id="cb8-16"><a href="#cb8-16" tabindex="-1"></a><span class="co">#&gt; 1   forest 1.465993 0.0000000      400</span></span>
-<span id="cb8-17"><a href="#cb8-17" tabindex="-1"></a><span class="co">#&gt; 2 movement 1.601803 0.1358104      400</span></span>
-<span id="cb8-18"><a href="#cb8-18" tabindex="-1"></a></span>
-<span id="cb8-19"><a href="#cb8-19" tabindex="-1"></a><span class="co"># Sigma (m) estimated in each training fold</span></span>
-<span id="cb8-20"><a href="#cb8-20" tabindex="-1"></a><span class="fu">round</span>(<span class="fu">sapply</span>(cv_forest<span class="sc">$</span>training, <span class="cf">function</span>(fold) fold<span class="sc">$</span>scale_est<span class="sc">$</span>Mean))</span>
-<span id="cb8-21"><a href="#cb8-21" tabindex="-1"></a><span class="co">#&gt; fold1 fold2 fold3 fold4 </span></span>
-<span id="cb8-22"><a href="#cb8-22" tabindex="-1"></a><span class="co">#&gt;   153   151   156   143</span></span></code></pre></div>
+<div class="sourceCode" id="cb9"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a><span class="co"># Four folds. All rows of a choice set stay together</span></span>
+<span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a>folds <span class="ot">&lt;-</span> <span class="fu">grouped_cv_folds</span>(df<span class="sc">$</span>step_id, <span class="at">k =</span> <span class="dv">4</span>)</span>
+<span id="cb9-3"><a href="#cb9-3" tabindex="-1"></a></span>
+<span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a><span class="co"># Reference model: step length only, no landscape covariate</span></span>
+<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a>cv_move <span class="ot">&lt;-</span> <span class="fu">cross_validate_clogit</span>(case_ <span class="sc">~</span> sl_km <span class="sc">+</span> <span class="fu">strata</span>(step_id),</span>
+<span id="cb9-6"><a href="#cb9-6" tabindex="-1"></a>                                 <span class="at">data =</span> df, <span class="at">folds =</span> folds)</span>
+<span id="cb9-7"><a href="#cb9-7" tabindex="-1"></a></span>
+<span id="cb9-8"><a href="#cb9-8" tabindex="-1"></a><span class="co"># Forest model: sigma is estimated again within every training fold</span></span>
+<span id="cb9-9"><a href="#cb9-9" tabindex="-1"></a>cv_forest <span class="ot">&lt;-</span> <span class="fu">cross_validate_clogit</span>(case_ <span class="sc">~</span> forest <span class="sc">+</span> sl_km <span class="sc">+</span> <span class="fu">strata</span>(step_id),</span>
+<span id="cb9-10"><a href="#cb9-10" tabindex="-1"></a>                                   <span class="at">data =</span> df, <span class="at">folds =</span> folds,</span>
+<span id="cb9-11"><a href="#cb9-11" tabindex="-1"></a>                                   <span class="at">kernel_inputs =</span> inputs)</span>
+<span id="cb9-12"><a href="#cb9-12" tabindex="-1"></a></span>
+<span id="cb9-13"><a href="#cb9-13" tabindex="-1"></a><span class="fu">cv_tab</span>(<span class="fu">list</span>(<span class="at">movement =</span> cv_move, <span class="at">forest =</span> cv_forest),</span>
+<span id="cb9-14"><a href="#cb9-14" tabindex="-1"></a>       <span class="at">metric =</span> <span class="st">&quot;neg_log_score&quot;</span>)[, <span class="fu">c</span>(<span class="st">&quot;Modnames&quot;</span>, <span class="st">&quot;Score&quot;</span>, <span class="st">&quot;Delta&quot;</span>, <span class="st">&quot;N_scored&quot;</span>)]</span>
+<span id="cb9-15"><a href="#cb9-15" tabindex="-1"></a><span class="co">#&gt;   Modnames    Score     Delta N_scored</span></span>
+<span id="cb9-16"><a href="#cb9-16" tabindex="-1"></a><span class="co">#&gt; 1   forest 1.465993 0.0000000      400</span></span>
+<span id="cb9-17"><a href="#cb9-17" tabindex="-1"></a><span class="co">#&gt; 2 movement 1.601803 0.1358104      400</span></span>
+<span id="cb9-18"><a href="#cb9-18" tabindex="-1"></a></span>
+<span id="cb9-19"><a href="#cb9-19" tabindex="-1"></a><span class="co"># Sigma (m) estimated in each training fold</span></span>
+<span id="cb9-20"><a href="#cb9-20" tabindex="-1"></a><span class="fu">round</span>(<span class="fu">sapply</span>(cv_forest<span class="sc">$</span>training, <span class="cf">function</span>(fold) fold<span class="sc">$</span>scale_est<span class="sc">$</span>Mean))</span>
+<span id="cb9-21"><a href="#cb9-21" tabindex="-1"></a><span class="co">#&gt; fold1 fold2 fold3 fold4 </span></span>
+<span id="cb9-22"><a href="#cb9-22" tabindex="-1"></a><span class="co">#&gt;   153   151   156   143</span></span></code></pre></div>
 <p><strong>How to read the output:</strong> <code>Score</code> is the
 average negative log probability that the model gave to the step the
 animal took, over the 400 held-out choice sets. Lower is better. A model
@@ -673,8 +716,8 @@ far the estimate moves when a quarter of the data is withheld.
 <code>vignette(&quot;v08-cross-validation&quot;, package = &quot;multiScaleR&quot;)</code>
 covers fold construction and model comparison in general.</p>
 </div>
-<div id="current-restrictions" class="section level1" number="8">
-<h1><span class="header-section-number">8</span> Current
+<div id="current-restrictions" class="section level1" number="9">
+<h1><span class="header-section-number">9</span> Current
 restrictions</h1>
 <p>The <code>conditional_logit</code> backend is experimental, and it
 stops with an error when a model falls outside the cases below.</p>
@@ -734,9 +777,9 @@ prepared with <code>bin = TRUE</code> (the default)</td>
 <tr class="odd">
 <td align="left">Standard error and interval for sigma</td>
 <td align="left">Not available.
-<code>summary(opt, profile = TRUE)</code> stops with an error.
-<code>profile_sigma(opt)</code> draws the log-likelihood across
-sigma</td>
+<code>summary(opt, profile = TRUE)</code> warns and reports the limits
+as <code>NA</code>. <code>profile_sigma(opt)</code> draws the
+log-likelihood across sigma</td>
 </tr>
 <tr class="even">
 <td align="left">Prediction intervals</td>
@@ -751,40 +794,40 @@ sigma</td>
 </tbody>
 </table>
 </div>
-<div id="quick-reference" class="section level1" number="9">
-<h1><span class="header-section-number">9</span> Quick reference</h1>
-<div class="sourceCode" id="cb9"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a><span class="fu">library</span>(multiScaleR); <span class="fu">library</span>(terra); <span class="fu">library</span>(survival)</span>
-<span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a></span>
-<span id="cb9-3"><a href="#cb9-3" tabindex="-1"></a><span class="co"># 1. Prepare kernel inputs at every step end point (used and available)</span></span>
-<span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a>pts    <span class="ot">&lt;-</span> <span class="fu">vect</span>(steps, <span class="at">geom =</span> <span class="fu">c</span>(<span class="st">&quot;x&quot;</span>, <span class="st">&quot;y&quot;</span>), <span class="at">crs =</span> <span class="st">&quot;EPSG:32617&quot;</span>)</span>
-<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a>inputs <span class="ot">&lt;-</span> <span class="fu">kernel_prep</span>(<span class="at">pts =</span> pts, <span class="at">raster_stack =</span> forest, <span class="at">max_D =</span> <span class="dv">600</span>,</span>
-<span id="cb9-6"><a href="#cb9-6" tabindex="-1"></a>                      <span class="at">kernel =</span> <span class="st">&quot;gaussian&quot;</span>, <span class="at">bin =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb9-7"><a href="#cb9-7" tabindex="-1"></a>df     <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(steps, inputs<span class="sc">$</span>kernel_dat)</span>
-<span id="cb9-8"><a href="#cb9-8" tabindex="-1"></a></span>
-<span id="cb9-9"><a href="#cb9-9" tabindex="-1"></a><span class="co"># 2. Fit the starting model, then estimate the scale of effect</span></span>
-<span id="cb9-10"><a href="#cb9-10" tabindex="-1"></a>mod <span class="ot">&lt;-</span> <span class="fu">clogit</span>(case_ <span class="sc">~</span> forest <span class="sc">+</span> sl_km <span class="sc">+</span> <span class="fu">strata</span>(step_id), <span class="at">data =</span> df, <span class="at">model =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb9-11"><a href="#cb9-11" tabindex="-1"></a>opt <span class="ot">&lt;-</span> <span class="fu">multiScale_optim</span>(<span class="at">fitted_mod =</span> mod, <span class="at">kernel_inputs =</span> inputs,</span>
-<span id="cb9-12"><a href="#cb9-12" tabindex="-1"></a>                        <span class="at">backend =</span> <span class="st">&quot;conditional_logit&quot;</span>, <span class="at">n_cores =</span> <span class="dv">1</span>)</span>
-<span id="cb9-13"><a href="#cb9-13" tabindex="-1"></a></span>
-<span id="cb9-14"><a href="#cb9-14" tabindex="-1"></a><span class="co"># 3. Read, plot, and predict</span></span>
-<span id="cb9-15"><a href="#cb9-15" tabindex="-1"></a>opt<span class="sc">$</span>scale_est                            <span class="co"># sigma (m), no SE from this backend</span></span>
-<span id="cb9-16"><a href="#cb9-16" tabindex="-1"></a><span class="fu">kernel_dist</span>(opt)                         <span class="co"># radius holding 90% of kernel weight</span></span>
-<span id="cb9-17"><a href="#cb9-17" tabindex="-1"></a><span class="fu">exp</span>(<span class="fu">coef</span>(opt<span class="sc">$</span>opt_mod))                   <span class="co"># relative selection strength</span></span>
-<span id="cb9-18"><a href="#cb9-18" tabindex="-1"></a><span class="fu">plot</span>(opt)                                <span class="co"># kernel weight against distance</span></span>
-<span id="cb9-19"><a href="#cb9-19" tabindex="-1"></a><span class="fu">plot_marginal_effects</span>(opt, <span class="at">link =</span> <span class="cn">TRUE</span>)  <span class="co"># relative selection curves</span></span>
-<span id="cb9-20"><a href="#cb9-20" tabindex="-1"></a><span class="fu">predict</span>(opt)                             <span class="co"># probability within each choice set</span></span>
-<span id="cb9-21"><a href="#cb9-21" tabindex="-1"></a><span class="fu">predict</span>(opt, <span class="at">type =</span> <span class="st">&quot;risk&quot;</span>)              <span class="co"># relative selection score</span></span>
-<span id="cb9-22"><a href="#cb9-22" tabindex="-1"></a></span>
-<span id="cb9-23"><a href="#cb9-23" tabindex="-1"></a><span class="co"># 4. Score on held-out choice sets</span></span>
-<span id="cb9-24"><a href="#cb9-24" tabindex="-1"></a>folds     <span class="ot">&lt;-</span> <span class="fu">grouped_cv_folds</span>(df<span class="sc">$</span>step_id, <span class="at">k =</span> <span class="dv">4</span>)</span>
-<span id="cb9-25"><a href="#cb9-25" tabindex="-1"></a>cv_move   <span class="ot">&lt;-</span> <span class="fu">cross_validate_clogit</span>(case_ <span class="sc">~</span> sl_km <span class="sc">+</span> <span class="fu">strata</span>(step_id),</span>
-<span id="cb9-26"><a href="#cb9-26" tabindex="-1"></a>                                   <span class="at">data =</span> df, <span class="at">folds =</span> folds)</span>
-<span id="cb9-27"><a href="#cb9-27" tabindex="-1"></a>cv_forest <span class="ot">&lt;-</span> <span class="fu">cross_validate_clogit</span>(case_ <span class="sc">~</span> forest <span class="sc">+</span> sl_km <span class="sc">+</span> <span class="fu">strata</span>(step_id),</span>
-<span id="cb9-28"><a href="#cb9-28" tabindex="-1"></a>                                   <span class="at">data =</span> df, <span class="at">folds =</span> folds,</span>
-<span id="cb9-29"><a href="#cb9-29" tabindex="-1"></a>                                   <span class="at">kernel_inputs =</span> inputs)</span>
-<span id="cb9-30"><a href="#cb9-30" tabindex="-1"></a><span class="fu">cv_tab</span>(<span class="fu">list</span>(<span class="at">movement =</span> cv_move, <span class="at">forest =</span> cv_forest), <span class="at">metric =</span> <span class="st">&quot;neg_log_score&quot;</span>)</span></code></pre></div>
-<div id="summary-of-key-functions" class="section level2" number="9.1">
-<h2><span class="header-section-number">9.1</span> Summary of key
+<div id="quick-reference" class="section level1" number="10">
+<h1><span class="header-section-number">10</span> Quick reference</h1>
+<div class="sourceCode" id="cb10"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a><span class="fu">library</span>(multiScaleR); <span class="fu">library</span>(terra); <span class="fu">library</span>(survival)</span>
+<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a></span>
+<span id="cb10-3"><a href="#cb10-3" tabindex="-1"></a><span class="co"># 1. Prepare kernel inputs at every step end point (used and available)</span></span>
+<span id="cb10-4"><a href="#cb10-4" tabindex="-1"></a>pts    <span class="ot">&lt;-</span> <span class="fu">vect</span>(steps, <span class="at">geom =</span> <span class="fu">c</span>(<span class="st">&quot;x&quot;</span>, <span class="st">&quot;y&quot;</span>), <span class="at">crs =</span> <span class="st">&quot;EPSG:32617&quot;</span>)</span>
+<span id="cb10-5"><a href="#cb10-5" tabindex="-1"></a>inputs <span class="ot">&lt;-</span> <span class="fu">kernel_prep</span>(<span class="at">pts =</span> pts, <span class="at">raster_stack =</span> forest, <span class="at">max_D =</span> <span class="dv">600</span>,</span>
+<span id="cb10-6"><a href="#cb10-6" tabindex="-1"></a>                      <span class="at">kernel =</span> <span class="st">&quot;gaussian&quot;</span>, <span class="at">bin =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb10-7"><a href="#cb10-7" tabindex="-1"></a>df     <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(steps, inputs<span class="sc">$</span>kernel_dat)</span>
+<span id="cb10-8"><a href="#cb10-8" tabindex="-1"></a></span>
+<span id="cb10-9"><a href="#cb10-9" tabindex="-1"></a><span class="co"># 2. Fit the starting model, then estimate the scale of effect</span></span>
+<span id="cb10-10"><a href="#cb10-10" tabindex="-1"></a>mod <span class="ot">&lt;-</span> <span class="fu">clogit</span>(case_ <span class="sc">~</span> forest <span class="sc">+</span> sl_km <span class="sc">+</span> <span class="fu">strata</span>(step_id), <span class="at">data =</span> df, <span class="at">model =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb10-11"><a href="#cb10-11" tabindex="-1"></a>opt <span class="ot">&lt;-</span> <span class="fu">multiScale_optim</span>(<span class="at">fitted_mod =</span> mod, <span class="at">kernel_inputs =</span> inputs,</span>
+<span id="cb10-12"><a href="#cb10-12" tabindex="-1"></a>                        <span class="at">backend =</span> <span class="st">&quot;conditional_logit&quot;</span>, <span class="at">n_cores =</span> <span class="dv">1</span>)</span>
+<span id="cb10-13"><a href="#cb10-13" tabindex="-1"></a></span>
+<span id="cb10-14"><a href="#cb10-14" tabindex="-1"></a><span class="co"># 3. Read, plot, and predict</span></span>
+<span id="cb10-15"><a href="#cb10-15" tabindex="-1"></a>opt<span class="sc">$</span>scale_est                            <span class="co"># sigma (m), no SE from this backend</span></span>
+<span id="cb10-16"><a href="#cb10-16" tabindex="-1"></a><span class="fu">kernel_dist</span>(opt)                         <span class="co"># radius holding 90% of kernel weight</span></span>
+<span id="cb10-17"><a href="#cb10-17" tabindex="-1"></a><span class="fu">exp</span>(<span class="fu">coef</span>(opt<span class="sc">$</span>opt_mod))                   <span class="co"># relative selection strength</span></span>
+<span id="cb10-18"><a href="#cb10-18" tabindex="-1"></a><span class="fu">plot</span>(opt)                                <span class="co"># kernel weight against distance</span></span>
+<span id="cb10-19"><a href="#cb10-19" tabindex="-1"></a><span class="fu">plot_marginal_effects</span>(opt, <span class="at">link =</span> <span class="cn">TRUE</span>)  <span class="co"># relative selection curves</span></span>
+<span id="cb10-20"><a href="#cb10-20" tabindex="-1"></a><span class="fu">predict</span>(opt)                             <span class="co"># probability within each choice set</span></span>
+<span id="cb10-21"><a href="#cb10-21" tabindex="-1"></a><span class="fu">predict</span>(opt, <span class="at">type =</span> <span class="st">&quot;risk&quot;</span>)              <span class="co"># relative selection score</span></span>
+<span id="cb10-22"><a href="#cb10-22" tabindex="-1"></a></span>
+<span id="cb10-23"><a href="#cb10-23" tabindex="-1"></a><span class="co"># 4. Score on held-out choice sets</span></span>
+<span id="cb10-24"><a href="#cb10-24" tabindex="-1"></a>folds     <span class="ot">&lt;-</span> <span class="fu">grouped_cv_folds</span>(df<span class="sc">$</span>step_id, <span class="at">k =</span> <span class="dv">4</span>)</span>
+<span id="cb10-25"><a href="#cb10-25" tabindex="-1"></a>cv_move   <span class="ot">&lt;-</span> <span class="fu">cross_validate_clogit</span>(case_ <span class="sc">~</span> sl_km <span class="sc">+</span> <span class="fu">strata</span>(step_id),</span>
+<span id="cb10-26"><a href="#cb10-26" tabindex="-1"></a>                                   <span class="at">data =</span> df, <span class="at">folds =</span> folds)</span>
+<span id="cb10-27"><a href="#cb10-27" tabindex="-1"></a>cv_forest <span class="ot">&lt;-</span> <span class="fu">cross_validate_clogit</span>(case_ <span class="sc">~</span> forest <span class="sc">+</span> sl_km <span class="sc">+</span> <span class="fu">strata</span>(step_id),</span>
+<span id="cb10-28"><a href="#cb10-28" tabindex="-1"></a>                                   <span class="at">data =</span> df, <span class="at">folds =</span> folds,</span>
+<span id="cb10-29"><a href="#cb10-29" tabindex="-1"></a>                                   <span class="at">kernel_inputs =</span> inputs)</span>
+<span id="cb10-30"><a href="#cb10-30" tabindex="-1"></a><span class="fu">cv_tab</span>(<span class="fu">list</span>(<span class="at">movement =</span> cv_move, <span class="at">forest =</span> cv_forest), <span class="at">metric =</span> <span class="st">&quot;neg_log_score&quot;</span>)</span></code></pre></div>
+<div id="summary-of-key-functions" class="section level2" number="10.1">
+<h2><span class="header-section-number">10.1</span> Summary of key
 functions</h2>
 <table>
 <colgroup>
@@ -819,24 +862,30 @@ functions</h2>
 the linear predictor</td>
 </tr>
 <tr class="odd">
+<td align="left"><code>kernel_scale.raster()</code>,
+<code>terra::predict()</code></td>
+<td align="left">Map the relative selection score. For an
+<code>amt</code> fit, pass <code>opt$opt_mod$model</code></td>
+</tr>
+<tr class="even">
 <td align="left"><code>grouped_cv_folds()</code></td>
 <td align="left">Build folds that keep choice sets, or animals,
 together</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left"><code>cross_validate_clogit()</code></td>
 <td align="left">Score a step-selection model on held-out choice
 sets</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left"><code>cv_tab()</code></td>
 <td align="left">Compare cross-validation scores among models</td>
 </tr>
 </tbody>
 </table>
 </div>
-<div id="see-also" class="section level2" number="9.2">
-<h2><span class="header-section-number">9.2</span> See also</h2>
+<div id="see-also" class="section level2" number="10.2">
+<h2><span class="header-section-number">10.2</span> See also</h2>
 <ul>
 <li><strong><code>vignette(&quot;v01-quickstart&quot;, package = &quot;multiScaleR&quot;)</code></strong>,
 the core workflow and how to read a fitted model.</li>

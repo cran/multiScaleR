@@ -30,7 +30,20 @@ kernel-weighted variables defined in \code{kernel_inputs}. Supported classes
 include \code{lm}, \code{glm}, \code{gls} (nlme), and \code{unmarkedFit} (unmarked). Many
 other model classes also work through \code{stats::update()} or a custom
 \code{refit_fn}. A predictor cannot be named \code{"x"}, which is reserved for
-internal coordinate data.}
+internal coordinate data. Fit the model with \verb{data =} naming a data frame
+that holds every model variable. The refit replays the model's fitting
+call in the environment where the model was fitted: the workspace for a
+model fitted at top level, or the frame of the function or \code{lapply()}
+that fitted it. Names in the call therefore find the objects they found
+when the model was fitted, even names shared with base or stats
+functions, such as \code{q} or \code{gamma}. A formula held in a local variable, or
+passed to a helper function as an argument, works; other inputs to the
+fitting call, such as a \code{family} or \code{start} object, must still exist
+there. For
+\code{survival::clogit()}, \code{survival::coxph()}, and \code{amt} fits, also set
+\code{model = TRUE}, and add transformed terms such as \code{cos(ta_)} to the data
+as columns when the fit comes from \code{amt::fit_issf()}, which does not keep
+its input data.}
 
 \item{kernel_inputs}{A list of class \code{"multiScaleR_data"} created by
 \code{\link[=kernel_prep]{kernel_prep()}}. It must contain the elements \code{raw_cov}, \code{d_list}, \code{min_D},
@@ -51,18 +64,31 @@ distance units (map distance divided by \code{unit_conv}), as for the rows of
 covariates, or twice that for \code{kernel = "expow"}, where the shape values
 follow the sigma values. The \code{"expow"} layout keeps one shape position per
 optimized covariate, including hard radii, which ignore it; give a finite
-positive placeholder there.}
+positive placeholder there. On the refit backend, a supplied \code{par}
+replaces the automatic start, and the search then runs as with
+\code{start_strategy = "single"}. Each scaled sigma must lie between
+\code{min_D / max_D} and 1, and each shape between 0.75 and 50. The refit
+backend warns about a value outside that range and starts the search
+from the nearest bound. The analytic backends stop with an error.}
 
 \item{start_strategy}{Character. How to choose starting values when
-\code{par = NULL}. \code{"single"} uses one shared default start. \code{"screen"} runs a
-cheap prescreen of sigma values and a few short searches before the one
-full search (see "Choose starting values" below). The default, \code{NULL},
-uses \code{"screen"} when \code{kernel_inputs} was prepared with \code{kernel = "fixed"}
-and the backend is \code{"refit"} without a \code{radius_grid}, and \code{"single"}
-otherwise. Under a fixed kernel every optimized scale is a hard radius,
-and a gradient search cannot leave a single start on that stepped
-likelihood. A refit search that returns its starting values gives a
-warning and records \code{start_stall} in \code{\link[=diagnostics]{diagnostics()}}.}
+\code{par = NULL}. \code{"grid"} evaluates the log-likelihood at a coarse grid of
+sigma values, starts from the best one, and searches on the log scale of
+sigma. \code{"single"} starts every scale at one shared default value and
+searches on the scale of sigma itself, as earlier versions did by
+default. \code{"screen"} runs a cheap prescreen of sigma values and a few
+short searches before the one full search. "Choose starting values"
+below describes each. The default, \code{NULL}, uses \code{"grid"} on the refit
+backend when every optimized scale is a smooth kernel bandwidth and no
+\code{radius_grid} is given, \code{"screen"} when \code{kernel = "fixed"}, and
+\code{"single"} otherwise, including models that optimize the radius of a
+landscape metric or an unweighted surface metric. Under a fixed kernel
+every optimized scale is a hard radius, and a gradient search cannot
+leave a single start on that stepped likelihood. A refit search that
+returns its starting values gives a warning and records \code{start_stall} in
+\code{\link[=diagnostics]{diagnostics()}}. The analytic backends (\code{"profile_glm"}, \code{"joint_nb2"},
+\code{"joint_mixed"}, \code{"conditional_logit"}) run their own multi-start search
+and accept only \code{"single"}; set their starts with \code{profile_control}.}
 
 \item{screen_n_sigma}{Positive integer. Number of log-spaced sigma values
 evaluated per covariate during the prescreen when
@@ -81,9 +107,12 @@ Default: \code{0.5}.}
 
 \item{n_cores}{Positive integer. Number of cores for a parallel search
 through \code{optimParallel}. Default: \code{NULL} (serial). With
-\code{start_strategy = "screen"}, the short screening searches also use these
-cores. Parallel searches help most with many covariates or slow model
-fits. When \code{n_cores > 1}, \code{multiScale_optim()} checks
+\code{start_strategy = "grid"}, the grid is also evaluated on these cores, and
+with \code{start_strategy = "screen"}, the short screening searches also use
+them. Parallel searches help most with many covariates or slow model
+fits. Each worker refits the model once before searching and must
+reproduce the main R session's log-likelihood (see "Speed up the
+search"). When \code{n_cores > 1}, \code{multiScale_optim()} checks
 \code{\link[=estimate_multiscale_ram]{estimate_multiscale_ram()}} and stops before screening or creating
 workers if the requested workers exceed its conservative RAM-based limit.
 Use \code{n_cores = 1} for a serial search, or rebuild the inputs with
@@ -101,9 +130,11 @@ force a PSOCK cluster on Unix. Default: \code{FALSE}.}
 the console. Default: \code{TRUE}.}
 
 \item{refit_fn}{Optional function for refitting \code{fitted_mod} during the
-search. When \code{NULL} (default), \code{stats::update()} (or the \code{unmarked}
-equivalent) is used. Supply one only when the default refit is not enough;
-see "Supply a custom refit function" below.}
+search. When \code{NULL} (default), the model's fitting call is replayed with
+the new data, as \code{stats::update()} does, in the environment where the
+model was fitted (see \code{fitted_mod}), and \code{unmarked} fits use the
+\code{unmarked} equivalent. Supply one only when the default refit is not
+enough; see "Supply a custom refit function" below.}
 
 \item{backend}{Character. The fitting method. \code{"refit"} (default) refits
 \code{fitted_mod} at each candidate scale and works with any model class that
@@ -179,7 +210,9 @@ into one covariate value per survey point. Its scale, sigma, sets how fast
 the weights decline with distance (see \link{multiScaleR-kernels}). The default
 refit backend proposes sigma values (and shape values for \code{"expow"}),
 recomputes the kernel-weighted covariates, refits \code{fitted_mod}, and keeps
-the values that maximize the log-likelihood. Standard errors come from the
+the values that maximize the log-likelihood. By default it starts from the
+best point of a coarse grid of sigma values and searches on the log scale
+of sigma (see "Choose starting values"). Standard errors come from the
 Hessian of this outer search. Hard-radius covariates have no Hessian
 standard error because their likelihood changes in steps. Profile
 likelihood intervals are available with \code{summary(fit, profile = TRUE)} or
@@ -191,10 +224,12 @@ backend.
 \code{multiScale_optim()} prints a warning, and records a code in
 \code{warn_message}, in three situations:
 \itemize{
-\item \strong{The scale approaches \code{max_D}.} The estimate is near or beyond the
-search extent, so the true scale may be larger. Rebuild the inputs with
-\code{\link[=kernel_prep]{kernel_prep()}} using at least the suggested \code{max_D}, which is also stored
-in \code{fit$next_run$max_D}, and refit.
+\item \strong{The scale is more than half of \code{max_D}.} For a named covariate, the
+distance holding 90\% of the kernel weight along a line (or the hard
+radius) exceeds \code{max_D / 2}. Cells beyond \code{max_D} are not used, so the
+estimate may depend on \code{max_D}. Rebuild the inputs with \code{\link[=kernel_prep]{kernel_prep()}}
+using at least the suggested \code{max_D}, which is also stored in
+\code{fit$next_run$max_D}, refit, and check that the estimate is stable.
 \item \strong{A sigma standard error is at least half its estimate.} The scale is
 poorly determined. Assess whether the covariate is meaningful in your
 analysis and interpret it with caution.
@@ -208,37 +243,55 @@ A search that never leaves its starting values also warns and records
 }
 
 \section{Choose starting values}{
-With \code{start_strategy = "screen"} and \code{par = NULL}, \code{multiScale_optim()}
-first scouts the sigma range with one-dimensional, log-spaced scans of each
-covariate. It then tests a few jittered starts with short searches that skip
-the Hessian. The marginal scans are serial, but the short searches use
-\code{n_cores} when you request a parallel search. Screening only chooses one
-starting vector for the single full search. On Windows those parallel
-screening searches use PSOCK workers, so the serialization advice under
-"Speed up the search" applies to them too. Call \code{set.seed()} before
-\code{multiScale_optim()} for reproducible screened starts.
+By default (\code{start_strategy = "grid"} and \code{par = NULL}), the refit backend
+first evaluates the log-likelihood at a coarse log-spaced grid of sigma
+values between \code{min_D} and \code{max_D}: 7 values for one scale, 5 per scale for
+two or three, and a scan of 7 values per scale for four or more. The search
+starts from the best of these points, works on the logarithm of sigma, and
+limits its first step so that no sigma changes by more than about 35\%.
+\code{diagnostics(fit)$start_grid} stores the grid and its log-likelihoods, which
+also show whether other parts of the sigma range fit nearly as well. In a
+simulation with one or two Gaussian scales, a single start ended more than
+0.5 log-likelihood units below the best optimum in 5.4\% of fits and the grid
+start in 0.9\%, with about the same number of refits.
+
+\code{start_strategy = "single"} starts every scale at 0.275 times \code{max_D} and
+searches on sigma itself, as does a supplied \code{par}. Models that optimize the
+radius of a landscape metric or an unweighted surface metric keep this
+single start by default, because their stepped likelihood does not suit the
+grid. Request \code{start_strategy = "screen"} there when two runs disagree.
+Screening scans each covariate's sigma range and tests a few jittered starts
+with short searches (on \code{n_cores} workers when requested) to choose one
+starting vector. Call \code{set.seed()} first for reproducible screened starts.
 
 To continue from an earlier fit, rebuild the inputs with \code{fit$next_run$max_D}
-and pass \code{fit$next_run$start_par} as \code{par}. Those starts are scaled to that
-\code{max_D}.
+and pass \code{fit$next_run$start_par} as \code{par}.
 }
 
 \section{Speed up the search}{
-When \code{\link[=kernel_prep]{kernel_prep()}} was run with \code{bin = TRUE} (the default),
-kernel-weighted covariates are computed from precomputed distance-binned
-summaries instead of every buffer cell at each evaluation. The cost of an
-evaluation then no longer depends on \code{max_D}, which usually speeds the
-search by an order of magnitude or more for large buffers, with a
-negligible binning approximation. Inputs created with
-\code{store_cell_data = FALSE} (lean mode) carry only the binned summaries; they
-still optimize, profile, and refit normally. Landscape-metric covariates
-always use the exact per-cell path and so need the cell-level data.
+With \code{bin = TRUE} in \code{\link[=kernel_prep]{kernel_prep()}} (the default), kernel-weighted
+covariates come from distance-binned summaries, so an evaluation no longer
+depends on \code{max_D}, which usually speeds the search by an order of magnitude
+for large buffers. Lean inputs (\code{store_cell_data = FALSE}) carry only those
+summaries and still optimize, profile, and refit normally. Landscape-metric
+covariates need the cell-level data.
 
-For a parallel search, fit the starting model with fully
-namespace-qualified functions so that its call serializes cleanly to the
-workers. For example, fit a negative binomial model as
-\code{fitted_mod <- MASS::glm.nb(y ~ x, data = df)} rather than relying on an
-attached package.
+A parallel search sends each worker one copy of the data its refits need,
+and every worker refits the model once before the search starts.
+\code{multiScale_optim()} stops if a worker fails or disagrees with the main R
+session. PSOCK workers, always used on Windows, start without the objects in
+your R session, so the model's fitting call must not name them. Write such
+inputs into the call, for example
+\code{eval(bquote(glmmTMB::glmmTMB(.(fml), data = md, family = .(fam))))}, use
+namespace-qualified functions such as \code{MASS::glm.nb()}, or use
+\code{n_cores = 1}.
+
+Leave some processors idle when you refit \code{glmmTMB} models. On a Windows
+laptop with 20 logical processors, \code{glmmTMB} refits ran 5 to 300 times
+slower once every logical processor was busy, against about twice as slow
+for \code{glm()}. Keep \code{n_cores}, plus any other R jobs, below
+\code{parallel::detectCores()}. \code{\link[=estimate_multiscale_ram]{estimate_multiscale_ram()}} reports a CPU-based
+limit in \code{max_cores_by_cpu}.
 }
 
 \section{Fit unmarked models with repeated sites}{
@@ -283,24 +336,31 @@ identified, so examine the scale profile and \code{\link[=diagnostics]{diagnosti
 }
 
 \section{Supply a custom refit function}{
-By default, \code{multiScale_optim()} refits the model with \code{stats::update()}
-(standard models) or the \code{unmarked} equivalent. When that is not enough,
-supply \code{refit_fn}. The function must accept the arguments \code{model}, \code{data},
-and \code{context}, and return a fitted model whose log-likelihood
-\code{stats::logLik()} or \code{insight::get_loglikelihood()} can extract. A minimal
-refit function:
+By default, \code{multiScale_optim()} refits standard models by replaying their
+fitting call with the new data, as \code{stats::update()} does, in the
+environment where the model was fitted, and refits \code{unmarked} models with
+the \code{unmarked} equivalent. When that is not enough, supply \code{refit_fn}. The
+function must accept the arguments \code{model}, \code{data}, and \code{context}, and
+return a fitted model whose log-likelihood \code{stats::logLik()} or
+\code{insight::get_loglikelihood()} can extract. A minimal refit function:
 
 \if{html}{\out{<div class="sourceCode r">}}\preformatted{refit_fn <- function(model, data, context) \{
   stats::update(model, data = data)
 \}
 }\if{html}{\out{</div>}}
 
-For models that need their call rebuilt explicitly:
+Do not use this form for \code{lme4} fits. Their \code{update()} method looks for
+\code{data} in the formula's environment first, so a workspace object named
+\code{data} would replace the new data. For those fits, and for models that need
+their call rebuilt explicitly, evaluate the call in the formula's
+environment with the new data bound, so that names in the call find the
+objects they found when the model was fitted:
 
 \if{html}{\out{<div class="sourceCode r">}}\preformatted{refit_fn <- function(model, data, context) \{
-  call <- model$call
+  call <- stats::getCall(model)
   call$data <- quote(data)
-  eval(call, envir = list(data = data), enclos = parent.frame())
+  eval(call, envir = list(data = data),
+       enclos = environment(stats::formula(model)))
 \}
 }\if{html}{\out{</div>}}
 
@@ -310,22 +370,18 @@ large local objects.
 
 The function receives \code{context$return_model = FALSE} for scalar objective
 evaluations and \code{TRUE} when a fitted model is wanted, including the final
-refit at the selected scales. For supported \code{unmarked} models, you can skip
-the intermediate Hessian calculations while keeping the original model's
-uncertainty settings whenever a fitted model is returned:
+refit at the selected scales. Use the flag to skip work that only a
+returned model needs, such as coefficient standard errors.
 
-\if{html}{\out{<div class="sourceCode r">}}\preformatted{refit_unmarked <- function(model, data, context) \{
-  if (identical(context$return_model, FALSE))
-    unmarked::update(model, data = data, se = FALSE)
-  else
-    unmarked::update(model, data = data)
-\}
-}\if{html}{\out{</div>}}
-
-This changes neither the coefficient starts nor the model's likelihood. It
-does not add uncertainty for the kernel scales or override an original
-\code{se = FALSE} setting. Verify this behavior for your model class before you
-rely on a custom refit function.
+The default \code{unmarked} refit already does this. When the fitting function
+has an \code{se} argument, as \code{occu()}, \code{pcount()}, and \code{gdistremoval()} do,
+objective evaluations refit with \code{se = FALSE}, so \code{unmarked} skips the
+Hessian it computes after its optimizer converges. The estimates and
+log-likelihood are unchanged, and each objective refit of an N-mixture or
+distance-removal model takes about a quarter less time. Returned models,
+including the final one, keep the original model's \code{se} setting. A
+custom \code{refit_fn} replaces this default, so apply the same rule there if
+you want the saving.
 }
 
 \section{Fit wrapper model objects}{

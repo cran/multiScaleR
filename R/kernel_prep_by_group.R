@@ -29,7 +29,19 @@
 #' @param nbins Number of distance bins when \code{bin = TRUE}; default 256.
 #' @param store_cell_data Logical. Retain per-cell values and distances. Default:
 #'   \code{TRUE}. Set \code{FALSE} for a lean kernel-only binned object; metrics
-#'   requiring cell detail retain it regardless.
+#'   requiring cell detail retain it regardless. Lean mode bins each point's
+#'   cells as they are read from its group's map, so it also prepares the
+#'   inputs faster and in much less memory, with the same bins (see "Manage
+#'   memory" in [kernel_prep()]). Cross-validation of a lean object also needs
+#'   `bin_domain = "envelope"`.
+#' @param bin_domain Character. Where the distance bins end when
+#'   `bin = TRUE`. The default `"observed"` ends them at the largest cell
+#'   distance found around any point. `"envelope"` ends them at `max_D` plus
+#'   half a cell diagonal, the edges that [cross_validate()] uses, and also
+#'   stores each point's distance sums, cell counts, and starting kernel
+#'   means, so that a lean object can be cross-validated without its cells.
+#'   See "Bin edges for cross-validation" in [kernel_prep()]. Ignored when
+#'   `bin = FALSE`.
 #' @param progress Logical. Display extraction progress. Default \code{FALSE}.
 #' @param verbose Logical. Print preparation messages. Default \code{TRUE}.
 #'
@@ -106,8 +118,10 @@ kernel_prep_by_group <- function(pts, raster_stacks, group, max_D,
                                  scale_vars = NULL, sigma = NULL, shape = NULL,
                                  bin = TRUE, nbins = 256L,
                                  store_cell_data = TRUE,
-                                 progress = FALSE, verbose = TRUE) {
+                                 progress = FALSE, verbose = TRUE,
+                                 bin_domain = c("observed", "envelope")) {
   kernel <- match.arg(kernel)
+  bin_domain <- match.arg(bin_domain)
   validate_scalar_numeric(max_D, "max_D", positive = TRUE)
   validate_scalar_logical(bin, "bin")
   validate_scalar_logical(store_cell_data, "store_cell_data")
@@ -176,48 +190,102 @@ kernel_prep_by_group <- function(pts, raster_stacks, group, max_D,
   point_ids <- row.names(pts)
   if (is.null(point_ids) || anyNA(point_ids) || anyDuplicated(point_ids) ||
       any(!nzchar(point_ids))) point_ids <- as.character(seq_len(nrow(pts)))
-  distances <- values <- vector("list", nrow(pts))
-  names(distances) <- names(values) <- point_ids
-  for (g in unique(group)) {
-    idx <- which(group == g)
-    if (verbose) message("Extracting raster group: ", g)
-    extracted <- exactextractr::exact_extract(
-      raster_stacks[[g]], sf::st_buffer(pts[idx, ], dist = max_D),
-      include_xy = TRUE, include_cell = .msr_needs_cells(scale_vars),
-      progress = progress
-    )
-    for (j in seq_along(idx)) {
-      i <- idx[[j]]
-      cells <- extracted[[j]]
-      if (nrow(cells) < 2L) {
-        stop(sprintf("Point %s has fewer than two raster cells in its buffer.",
-                     point_ids[[i]]), call. = FALSE)
-      }
-      values[[i]] <- df_to_values(cells)
-      if (terra::nlyr(ref) == 1L) colnames(values[[i]])[1] <- names(ref)
-      distances[[i]] <- fields::rdist(
-        sf::st_coordinates(pts[i, ]), cells[, c("x", "y")]
-      )[1, ] / max_D
-    }
-  }
   cov_raw <- matrix(NA_real_, nrow = nrow(pts), ncol = nrow(scale_vars),
                     dimnames = list(point_ids, scale_vars$covariate))
-  for (i in seq_len(nrow(pts))) {
-    cov_raw[i, ] <- .msr_eval_scale_vars(
-      d = distances[[i]], cov_df = values[[i]],
-      scale_vars = scale_vars, sigma = sigma / max_D, shape = shape,
-      kernel = kernel, unit_conv = max_D,
-      resolution = terra::res(ref)[1], n_cols = terra::ncol(ref)
+  # Bin edges: NULL keeps the observed-distance rule; otherwise the declared
+  # extraction envelope that cross_validate() also uses (R/kernel_bins.R).
+  envelope <- if (isTRUE(bin)) {
+    .msr_prep_envelope(bin_domain, max_D, terra::res(ref))
+  } else {
+    NULL
+  }
+  # The fast engine finds each buffer's cells on the raster grid and gives the
+  # same cells, distances, bins, and starting kernel means as the extraction
+  # below in a fraction of the time (R/kernel_bins_fast.R). Lean preparation
+  # of kernel means bins the cells as they are read and never stores them;
+  # otherwise the engine also returns the cell data.
+  fast <- NULL
+  lean <- .msr_fast_bins_ok(pts, raster_stacks, scale_vars, bin, store_cell_data)
+  if (lean || .msr_fast_cells_ok(pts, raster_stacks)) {
+    kern <- scale_vars$type == "kernel"
+    k_par <- match(scale_vars$covariate[kern],
+                   .msr_optimized_scale_vars(scale_vars)$covariate)
+    fast <- .msr_fast_kernel_bins(
+      xy = sf::st_coordinates(pts), rasters = raster_stacks, group = group,
+      max_D = max_D, scale_vars = scale_vars[kern, , drop = FALSE],
+      sigma = sigma[k_par] / max_D,
+      shape = if (is.null(shape)) NULL else shape[k_par], kernel = kernel,
+      nbins = if (isTRUE(bin)) nbins else 2L, point_ids = point_ids,
+      progress = progress, group_message = verbose, envelope = envelope,
+      keep_cells = !lean, need_cells = .msr_needs_cells(scale_vars)
     )
+  }
+  distances <- fast$d_list
+  values <- fast$values
+  # Covariates still evaluated cell by cell: all of them after extraction,
+  # and those other than kernel means after the fast engine.
+  eval_covs <- scale_vars$covariate
+  if (!is.null(fast)) {
+    cov_raw[, colnames(fast$cov)] <- fast$cov
+    eval_covs <- setdiff(eval_covs, colnames(fast$cov))
+  } else {
+    distances <- values <- vector("list", nrow(pts))
+    names(distances) <- names(values) <- point_ids
+    for (g in unique(group)) {
+      idx <- which(group == g)
+      if (verbose) message("Extracting raster group: ", g)
+      extracted <- exactextractr::exact_extract(
+        raster_stacks[[g]], sf::st_buffer(pts[idx, ], dist = max_D),
+        include_xy = TRUE, include_cell = .msr_needs_cells(scale_vars),
+        progress = progress
+      )
+      for (j in seq_along(idx)) {
+        i <- idx[[j]]
+        cells <- extracted[[j]]
+        if (nrow(cells) < 2L) {
+          stop(sprintf("Point %s has fewer than two raster cells in its buffer.",
+                       point_ids[[i]]), call. = FALSE)
+        }
+        values[[i]] <- df_to_values(cells)
+        if (terra::nlyr(ref) == 1L) colnames(values[[i]])[1] <- names(ref)
+        distances[[i]] <- fields::rdist(
+          sf::st_coordinates(pts[i, ]), cells[, c("x", "y")]
+        )[1, ] / max_D
+      }
+    }
+  }
+  if (length(eval_covs)) {
+    # `sigma` and `shape` hold one value per optimized covariate; keep those
+    # of the optimized covariates evaluated here.
+    eval_par <- match(
+      eval_covs[eval_covs %in% .msr_optimized_scale_vars(scale_vars)$covariate],
+      .msr_optimized_scale_vars(scale_vars)$covariate)
+    eval_sigma <- (sigma / max_D)[eval_par]
+    eval_shape <- if (is.null(shape)) NULL else shape[eval_par]
+    resolution <- terra::res(ref)[1]
+    n_cols <- terra::ncol(ref)
+    for (i in seq_len(nrow(pts))) {
+      cov_raw[i, eval_covs] <- .msr_eval_scale_vars(
+        d = distances[[i]], cov_df = values[[i]],
+        scale_vars = scale_vars, sigma = eval_sigma, shape = eval_shape,
+        kernel = kernel, unit_conv = max_D,
+        resolution = resolution, n_cols = n_cols, covariates = eval_covs
+      )
+    }
   }
   validate_covariates_before_scale(cov_raw,
                                    context = "pooled group covariates",
                                    scale_vars = scale_vars)
   scaled <- scale(cov_raw)
   kernel_specs <- scale_vars[scale_vars$type == "kernel", , drop = FALSE]
-  binned <- if (isTRUE(bin) && nrow(kernel_specs)) {
+  binned <- if (!is.null(fast)) {
+    # The engine always bins; without `bin` the bins are not kept.
+    if (isTRUE(bin)) fast$binned
+  } else if (isTRUE(bin) && nrow(kernel_specs)) {
     .msr_build_kernel_bins(distances, values, kernel_specs$covariate,
-                           kernel_specs$source, nbins, point_ids)
+                           kernel_specs$source, nbins, point_ids,
+                           envelope = envelope,
+                           start = if (is.null(envelope)) NULL else cov_raw)
   } else NULL
   drop_cells <- isFALSE(store_cell_data) && !is.null(binned) &&
     all(scale_vars$type == "kernel")

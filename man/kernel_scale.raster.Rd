@@ -41,7 +41,9 @@ warning and the first value is used for every layer. Ignored when
 or a prepared \code{multiScaleR_data} object from \code{\link[=kernel_prep]{kernel_prep()}}. When
 supplied, \code{sigma}, \code{shape}, \code{kernel}, and \code{scale_vars} are taken from it.
 A fitted object supplies the estimated scales. A prepared object supplies
-the starting scales of \code{\link[=kernel_prep]{kernel_prep()}}. Default: \code{NULL}.}
+the starting scales of \code{\link[=kernel_prep]{kernel_prep()}}. Default: \code{NULL}. A Bayesian fit
+from \code{\link[=multiScale_bayes]{multiScale_bayes()}} is refused; to map it, pass a posterior scale
+from \code{\link[=posterior_scales]{posterior_scales()}} to \code{sigma}.}
 
 \item{shape}{Numeric vector of shape parameters for the exponential power
 kernel (\code{kernel = "expow"}), one per optimized covariate. A hard-radius
@@ -68,7 +70,10 @@ is not the share of planar weight within the window. Ignored when
 
 \item{fft}{Logical. If \code{TRUE} (default), smoothing uses fast Fourier
 transform (FFT) convolution, which is much faster for large rasters and
-wide kernels. Set \code{FALSE} for direct moving-window (focal) calculations.
+wide kernels. One exception: with terra 1.9-50 or later, Gaussian kernel
+means (without \code{match_buffer}) use \code{\link[terra:focal]{terra::focal()}}, which handles the
+separable Gaussian window faster still and gives the same values. Set
+\code{FALSE} for direct moving-window (focal) calculations of every covariate.
 Both engines support kernel means and the declared surface and landscape
 metrics, with the same support and missing-value rules.}
 
@@ -80,8 +85,9 @@ on standardized covariates, which is the default. Needs \code{multiScaleR}.
 Default: \code{FALSE}.}
 
 \item{clamp}{Logical. If \code{TRUE}, standardized values are limited to the
-range observed at the survey points (moved by \code{pct_mx}), which prevents
-extrapolation beyond the fitted range. Active only when
+range observed at the survey points at the fitted scales (moved by
+\code{pct_mx}), which prevents extrapolation beyond the fitted range. Every
+backend uses the covariate values in the final model. Active only when
 \code{scale_center = TRUE}. Default: \code{FALSE}.}
 
 \item{pct_mx}{Numeric greater than -0.5 and no larger than 0.99. When
@@ -124,7 +130,11 @@ predictors, in their native units, for example
 \code{list(season = "spring", effort = 2, surveyed = TRUE)}. Requires a
 fitted object. Factor and character values must be fitted levels.
 Omitted numeric predictors default to zero, and categorical predictors
-need an explicit value. Unknown names and attempts to overwrite a
+need an explicit value. For a \code{conditional_logit} fit, the \code{strata()}
+choice-set ID defaults to the first fitted ID, and any other fitted ID
+may be supplied. The ID does not change link or relative-score maps
+from \code{terra::predict(..., reference = "zero")}. Unknown names and
+attempts to overwrite a
 spatial layer are errors. Use \code{offset_values} for variables that occur
 only inside offsets.}
 
@@ -223,6 +233,14 @@ missing in the output, so smoothing never fills unmapped locations. With
 map, return \code{NA}. Weighted SQ over constant values returns zero, while the
 standardized higher moments stay undefined when the spread is zero. Use
 \code{fft = FALSE} mainly to confirm a result, because it can be much slower.
+
+The Gaussian kernel is the exception. Its square window is separable: each
+weight is the product of a row weight and a column weight. terra 1.9-50 and
+later evaluate such a window in \code{\link[terra:focal]{terra::focal()}} as two one-dimensional
+passes, on several threads and block by block. That is faster than the FFT
+and needs less memory for large rasters, so \code{fft = TRUE} sends Gaussian
+kernel means there. The windows of the other kernels, and the circular
+\code{match_buffer} footprint, are not separable and keep the FFT.
 }
 
 \section{Standardize and clamp for prediction}{

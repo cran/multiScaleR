@@ -189,6 +189,26 @@ check <- data.frame(
 check$Covered <- check$Truth >= check$Lower & check$Truth <= check$Upper
 knitr::kable(check, digits = 2, row.names = FALSE)
 
+## ----survey-means-------------------------------------------------------------
+surv <- predict_gdistremoval(opt)     # one row per survey point and visit
+head(surv[, c("density", "availability", "perceptibility",
+              "detection", "expected_count")], 3)
+
+## ----survey-protocol----------------------------------------------------------
+planned <- fit@data                   # fitted covariates, distance bands, and intervals
+planned@period.lengths <- c(1, 2, 2)  # a 5-minute count in three intervals
+short <- predict_gdistremoval(opt, newdata = planned)
+round(c(ten_minutes  = mean(surv$detection),
+        five_minutes = mean(short$detection)), 2)
+
+## ----survey-simulate----------------------------------------------------------
+set.seed(4)
+reps <- simulate_gdistremoval(opt, nsim = 200)     # 200 simulated surveys
+sim_total <- vapply(reps, function(x) sum(x@yRemoval), numeric(1))
+obs_total <- sum(fit@data@yRemoval)                # birds recorded in the real survey
+round(c(observed = obs_total, simulated_mean = mean(sim_total),
+        quantile(sim_total, c(0.025, 0.975))))
+
 ## ----plot-kernel, fig.cap = "***Kernel weight against distance for `land1`.***"----
 plot(opt)
 
@@ -299,6 +319,8 @@ knitr::kable(field$compare, digits = c(0, 0, 2, 2, 1, 1), row.names = FALSE,
 # unmarked::predict(fit, type = "lambda")       # density, birds per square km
 # unmarked::predict(fit, type = "dist")         # distance scale, m
 # unmarked::predict(fit, type = "rem")          # removal probability per minute
+# predict_gdistremoval(opt)                     # detection and expected counts
+# simulate_gdistremoval(opt, nsim = 200)        # new surveys from the fitted model
 # plot(opt)                                     # kernel weight against distance
 # plot_marginal_effects(opt, type = "lambda")   # density across the covariate
 # 

@@ -4,10 +4,14 @@
 \alias{plot.sigma_profile}
 \title{Plot a Sigma Profile}
 \usage{
-\method{plot}{sigma_profile}(x, ...)
+\method{plot}{sigma_profile}(x, smooth = TRUE, ...)
 }
 \arguments{
 \item{x}{A \code{sigma_profile} object from \code{\link[=profile_sigma]{profile_sigma()}}.}
+
+\item{smooth}{Logical. When the profile has exact slopes (the \code{slope}
+column from the analytic backends), join the values with cubic segments
+that match each slope instead of straight lines. Default: \code{TRUE}.}
 
 \item{...}{Not used.}
 }
@@ -27,9 +31,17 @@ dashed red vertical line at the estimated sigma.
 y-axis is AICc (lower is better) or the log-likelihood (higher is better).
 A clear trough in AICc, or peak in log-likelihood, at the dashed line means
 the data identify the scale of effect well. A flat curve means many
-scales fit about equally well. Points are joined with straight lines, so
-a hard-radius covariate's stepped likelihood is not shown between grid
-values. See \code{\link[=profile_sigma]{profile_sigma()}} for how the values are computed.
+scales fit about equally well. For a profile from
+\code{profile_sigma(method = "profile")}, a dotted horizontal line marks the
+cutoff: sigma values above it in log-likelihood (or below it in AICc,
+which sits \code{qchisq(level, 1)} above the minimum) are supported. Values
+whose refit failed are left out. On the analytic backends, the curve
+between values is a cubic that matches the exact slope at each value, so a
+coarse grid still draws the peak and bends closely. Where the values rise
+or fall steadily, the cubic is kept from overshooting them. Otherwise,
+points are joined with straight lines, so a hard-radius covariate's
+stepped likelihood is not shown between grid values. See
+\code{\link[=profile_sigma]{profile_sigma()}} for how the values are computed.
 }
 \examples{
 ## A stored profile from the Quick Start fit (two covariates, 15 values each)

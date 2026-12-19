@@ -78,7 +78,10 @@ is at least half its estimate. See "Read the warnings" in
 estimates, the starts and their convergence scores, the profile and joint
 information matrices, identifiability diagnostics, and NB2 theta.
 \code{uncertainty$available} says whether joint uncertainty passed its checks,
-and \code{uncertainty$reasons} says why not. \code{opt_mod} and its coefficient
+and \code{uncertainty$reasons} says why not.
+\code{uncertainty$joint_available} is also \code{TRUE} when joint uncertainty holds
+bounded kernel parameters fixed, and \code{uncertainty$joint_conditional_on}
+names them. \code{opt_mod} and its coefficient
 summary condition on the estimated kernel parameters. Use
 \code{\link[=vcov.multiScaleR]{vcov.multiScaleR()}} and \code{\link[=predict.multiScaleR]{predict.multiScaleR()}} for joint uncertainty.
 \item \code{profile_fit} and \code{uncertainty} for \code{"conditional_logit"}, which keep
@@ -86,9 +89,13 @@ the starts, every start outcome, and the selected start. Scale
 uncertainty is not available.
 \item \code{mixed_fit} for \code{"joint_mixed"}: the kernel engine, log-scale estimates
 and bounds in internal distance units, the independent starts, every start
-outcome and warning, the selected start, and the variables prediction
-needs. \code{uncertainty$available} is \code{FALSE}, and \code{next_run} and
-\code{opt_context} are \code{NULL}.
+outcome and warning, the selected start, and the variables that
+prediction and profile refits need. \code{scale_est$SE} and the log-scale
+Wald limits in \code{profile_scale_est} come from the selected start's joint Hessian, one
+scale at a time. \code{uncertainty$available} is \code{FALSE} because coefficient
+and prediction uncertainty still condition on the scales. \code{next_run} and
+the \code{max_D} warning follow the analytic GLM backends, and \code{opt_context} is
+\code{NULL}.
 }
 
 \link{multiScaleR-fitting-methods} explains what each backend records and why
@@ -110,6 +117,31 @@ uncertainty may be withheld.
 The \emph{effective distance} converts sigma into the distance that contains a
 set proportion (by default 90 percent) of the kernel's total weight, which
 is usually the easiest number to report. See \link{multiScaleR-kernels}.
+}
+
+\section{Read intervals from a spatial-field fit}{
+For a \code{glmmTMB} model with a spatial field (see
+\code{vignette("v11-spatial-fields", package = "multiScaleR")}), the sigma \code{SE}
+and the Wald limits in \code{summary(fit)} are approximate. They come from the
+curvature of the log-likelihood at the estimate. The coefficient standard
+errors of \code{opt_mod} come from the native \code{glmmTMB} fit and condition on the
+estimated sigma, so they leave out its uncertainty. Wald intervals for the
+field SD and range, if you compute them, come from the final \code{glmmTMB} fit
+alone.
+
+A simulation study measured these intervals in one design: 100 fixed survey
+points, one landscape layer with a Gaussian kernel and a true sigma of
+500 m, an exponential field independent of the covariates, and Poisson or
+binary responses (six scenarios, 200 data sets each). Nominal 95\% Wald
+intervals held the true sigma in 85\% to 92\% of the data sets that returned
+one, the
+landscape coefficient in 82\% to 92\%, and the intercept in 70\% to 92\%. Binary
+fits returned no sigma interval in 81 of 400 data sets. Median estimates of
+the field SD and range fell below their true values in every scenario, and
+their Wald intervals were unavailable in 222 of 2,400 cases and had an
+infinite upper limit in 63 more. Coverage of profile limits, and for other
+landscapes, sample sizes, and fields correlated with the covariates, is
+unknown.
 }
 
 \section{Functions that read the object}{

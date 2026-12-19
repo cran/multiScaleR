@@ -43,11 +43,19 @@ holds for them are ignored. Rows with missing values are never dropped
 silently, so a fold that contains one fails.}
 
 \item{kernel_inputs}{A \code{multiScaleR_data} object from \code{\link[=kernel_prep]{kernel_prep()}} or
-\code{\link[=kernel_prep_by_group]{kernel_prep_by_group()}} for the same observations. It must keep the
-cell-level distances and values (\code{store_cell_data = TRUE}, the default),
-because every fold rebuilds its covariates from the raw cells. Lean
-objects are rejected. Choose \code{max_D}, the starting scales, and any metric
-definitions without looking at the assessment outcomes.}
+\code{\link[=kernel_prep_by_group]{kernel_prep_by_group()}} for the same observations. Every fold rebuilds
+its covariates, either from the cell-level distances and values
+(\code{store_cell_data = TRUE}, the default) or, for a lean object
+(\code{store_cell_data = FALSE}), from bins prepared with
+\code{bin_domain = "envelope"}. Both give the same results, to rounding error.
+Other lean objects are rejected, and lean objects cannot use
+\code{radius_grid}. See "Distance bins and the extraction envelope". Choose
+\code{max_D}, the starting scales, and any metric definitions without looking
+at the assessment outcomes. A fitted \code{multiScaleR} object from
+\code{\link[=multiScale_optim]{multiScale_optim()}} also works. Its stored inputs are reused, not its
+fitted scales, because each fold estimates its own. The stored list
+\code{fit$kernel_inputs} on its own is refused, because it leaves out the
+search limits \code{min_D} and \code{max_D}.}
 
 \item{folds}{Named list of explicit splits, for example from
 \code{\link[=grouped_cv_folds]{grouped_cv_folds()}} or \code{\link[=spatial_cv_folds]{spatial_cv_folds()}}. Each split is a list of two
@@ -73,8 +81,13 @@ without fixed knots. \code{"joint_nb2"} estimates the scales, coefficients,
 and theta together, and applies only to \code{family = "nbinom2"} with \code{theta}
 estimated. If you leave \code{backend} unset, \code{"Gamma"} and an NB2 model with
 a fixed \code{theta} use \code{"refit"}, the only route they support. Naming another
-backend for them is an error. The usual starting-value, convergence, and
-kernel or metric checks of \code{\link[=multiScale_optim]{multiScale_optim()}} apply in every fold. See
+backend for them is an error. \code{"profile_glm"} and \code{"joint_nb2"} accept
+only smooth kernels, optimized kernel means, and optimized weighted
+surface SQ. A formula with an estimated hard radius (a landscape metric
+or an unweighted surface metric) or another weighted surface metric
+stops before any fold is fitted, so choose \code{backend = "refit"} for those
+predictors. The usual starting-value, convergence, and kernel or metric
+checks of \code{\link[=multiScale_optim]{multiScale_optim()}} apply in every fold. See
 \link{multiScaleR-fitting-methods}.}
 
 \item{weights}{Optional case frequencies, one nonnegative whole number per
@@ -90,7 +103,9 @@ weight requirements.}
 \item{optim_args}{Named list of extra \code{\link[=multiScale_optim]{multiScale_optim()}} arguments used
 in every fold, such as \code{par} or \code{profile_control}. Supply \code{radius_grid}
 with \code{backend = "refit"} to profile hard radii, together with any smooth
-scales, in each training split. Supply \code{covariate_transform = "raw"} with
+scales, in each training split. An estimated hard radius usually needs
+it, because without it folds often fail (see "How each fold is
+fitted"). Supply \code{covariate_transform = "raw"} with
 \code{backend = "refit"} to keep optimized covariates in their own units (see
 "Keep optimized covariates in their own units"). Arguments that supply
 data, the starting model, a custom refit function, parallel workers,
@@ -107,10 +122,13 @@ depend on \code{family}. They are \code{c("rmse", "mae")} for Gaussian,
 \code{c("rmse", "mae", "neg_log_score", "deviance")} for Poisson,
 \code{c("neg_log_score", "brier")} for binomial, and
 \code{c("rmse", "mae", "neg_log_score")} for NB2 and Gamma. You can request a
-subset of the defaults, but not other scores. NB2 and Gamma leave out the
-deviance because its value depends on theta or the dispersion, which
-makes it unsuitable for comparing models. Lower is better for every
-score, and the \link[=multiScaleR_cv-class]{multiScaleR_cv} page defines each one.}
+subset of the defaults, but not other scores, with one exception.
+Gaussian fits can add \code{"neg_log_score"}, as in
+\code{metrics = c("rmse", "mae", "neg_log_score")}; see "Gaussian log
+scores". NB2 and Gamma leave out the deviance because its value depends
+on theta or the dispersion, which makes it unsuitable for comparing
+models. Lower is better for every score, and the \link[=multiScaleR_cv-class]{multiScaleR_cv}
+page defines each one.}
 
 \item{keep_fits}{Logical. The default \code{FALSE} keeps the predictions, scores,
 fold estimates, and compact diagnostics. \code{TRUE} also keeps the full fitted
@@ -167,9 +185,10 @@ already have helped choose the scale that defines its own predictors, and
 the scores would flatter the model. \code{cross_validate()} avoids this by
 repeating the whole fit inside each fold, using the analysis rows alone.
 \enumerate{
-\item Rebuild each spatial covariate from the raw cells at the starting scales
-in \code{kernel_inputs}, then center and scale it with the analysis-row mean
-and standard deviation. Each covariate must have a positive, finite
+\item Rebuild each spatial covariate at the starting scales in
+\code{kernel_inputs}, from the raw cells or, for lean inputs, from the stored
+starting kernel means. Then center and scale it with the analysis-row
+mean and standard deviation. Each covariate must have a positive, finite
 standard deviation in the analysis rows.
 \item Fit the initial GLM to the analysis rows.
 \item Estimate the scales and coefficients with \code{\link[=multiScale_optim]{multiScale_optim()}}. No fit
@@ -182,6 +201,16 @@ expected response and score it.
 The fold fails if the initial GLM, the final GLM, or the scale optimizer
 does not converge. Folds run one after another, and a failed fold is
 recorded and never retried.
+
+An estimated hard radius, such as a landscape metric whose radius is
+optimized, changes the likelihood only in steps as the radius crosses
+cell distances. A gradient search on such a likelihood often stops with a
+nonzero convergence code, and then the fold fails even when the same model
+fitted to all of the data looks acceptable. With \code{backend = "refit"},
+supply candidate radii through \code{optim_args = list(radius_grid = ...)} so
+each fold profiles the hard radius over a grid instead (see
+\code{\link[=multiScale_optim]{multiScale_optim()}}). The message of a fold that fails this way names
+the hard-radius predictors and this remedy.
 }
 
 \section{Build the folds}{
@@ -205,7 +234,7 @@ random, grouped, spatial, and buffered fold designs on the same model.
 \section{Choose a family and scores}{
 \tabular{llll}{
    \code{family} \tab Link \tab Default \code{metrics} \tab Backend when unset \cr
-   \code{"gaussian"} \tab identity \tab \code{rmse}, \code{mae} \tab \code{"profile_glm"} \cr
+   \code{"gaussian"} \tab identity \tab \code{rmse}, \code{mae} (\code{neg_log_score} on request) \tab \code{"profile_glm"} \cr
    \code{"poisson"} \tab log \tab \code{rmse}, \code{mae}, \code{neg_log_score}, \code{deviance} \tab \code{"profile_glm"} \cr
    \code{"binomial"} \tab logit \tab \code{neg_log_score}, \code{brier} \tab \code{"profile_glm"} \cr
    \code{"nbinom2"} \tab log \tab \code{rmse}, \code{mae}, \code{neg_log_score} \tab \code{"profile_glm"}, or \code{"refit"} with a fixed \code{theta} \cr
@@ -220,6 +249,18 @@ confident. Binomial responses can be 0/1 numbers, logical values, a
 two-level factor, or \code{cbind(successes, failures)}. \code{\link[=cross_validate_glm]{cross_validate_glm()}}
 explains how binomial log and Brier scores are weighted, and
 the \link[=multiScaleR_cv-class]{multiScaleR_cv} page defines every score.
+\subsection{Gaussian log scores}{
+
+A Gaussian model predicts a mean, but a log score also needs a spread. With
+\code{"neg_log_score"} in \code{metrics}, each fold freezes the residual variance of
+its training fit (the training deviance divided by the number of analysis
+rows, the variance the Gaussian log-likelihood and AIC use) and scores the
+held-out rows with that normal density. The standard deviation is stored in
+\code{training[[fold]]$gaussian_density} and in the \code{residual_sd} column of
+\code{predictions}. The score depends on the response units, can be negative, and
+compares only with other Gaussian results, as \code{\link[=cv_tab]{cv_tab()}} explains.
+}
+
 \subsection{Negative binomial and Gamma responses}{
 
 Both families carry a nuisance parameter, a parameter of the response
@@ -335,6 +376,19 @@ analysis rows, and the assessment rows reuse it. Inputs saved by older
 versions of \code{\link[=kernel_prep]{kernel_prep()}} lack the cell geometry and keep the stricter
 rule that every cell center lies within \code{max_D}. If such inputs are
 rejected, prepare them again with the current \code{\link[=kernel_prep]{kernel_prep()}}.
+
+Lean inputs keep no cells, so a fold cannot rebuild their bins from them.
+Prepare them with
+\code{kernel_prep(..., store_cell_data = FALSE, bin_domain = "envelope")}. Each
+point's bins then use the edges above, and the object also stores each
+point's distance sums and cell counts by bin and its kernel means at the
+starting scales. A fold takes the rows of its own points, pools the
+analysis rows into representative distances, and starts from the stored
+kernel means, so it gets the same bins and starting values as it would
+from the cells. When the lean inputs came from the faster lean engine (see
+"Manage memory" in \code{\link[=kernel_prep]{kernel_prep()}}), the starting kernel means can differ
+from those computed from stored cells in the last digits, and the results
+then agree to rounding error.
 }
 
 \section{Check every fold before comparing models}{
@@ -342,7 +396,9 @@ Read \code{complete} first. \code{TRUE} means every planned fold was fitted and
 scored. When a fold fails, \code{complete} is \code{FALSE} and the pooled scores in
 \code{summary} are \code{NA}. The scores of the folds that finished, the failed
 assessment rows, the diagnostics, and the warnings all stay available, and
-\code{errors} names the stage and message of each failure. \code{\link[=cv_tab]{cv_tab()}} and
+\code{errors} names the stage and message of each failure. The function also
+gives one warning when it returns an incomplete result, with the number
+of failed folds and their first distinct reasons. \code{\link[=cv_tab]{cv_tab()}} and
 \code{\link[=select_cv]{select_cv()}} refuse an incomplete result rather than rank a model on its
 easier folds. A complete result says only that the calculations finished,
 so inspect \code{diagnostics} and \code{warnings} before you rank models.
@@ -359,6 +415,15 @@ metric, the winning score is optimistic. Assess the chosen procedure with
 an outer validation layer or an independent test set. \code{\link[=select_cv]{select_cv()}} scores
 a predeclared training-AIC rule without this bias, because the assessment
 outcomes never choose the winner within a fold.
+
+A ranking of kernel families is weak evidence about the family. On smooth
+landscapes, kernels of different families give nearly the same covariates
+and predict almost equally well. In simulations in which the true kernel
+was among the candidates, the family with the best held-out log score was
+the true family in 0.325 of data sets, against 0.297 expected by chance,
+and in 0.265 to 0.45 against 0.25 with four kernels and spatially blocked
+folds. Read such a ranking as a comparison of predictions, not as a test
+of which family is right.
 
 \code{cross_validate()} fits GLMs. For other model structures use
 \code{\link[=cross_validate_mixed]{cross_validate_mixed()}} (a random intercept for repeated surveys),

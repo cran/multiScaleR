@@ -1,7 +1,7 @@
 Package: multiScaleR
 Type: Package
 Title: Estimate Scales of Effect for Spatial Ecological Models
-Version: 1.0.1
+Version: 1.2.1
 Description: Estimates the scale of effect, the distance over which a landscape
     variable influences an ecological response. Raster values around each
     sample location are weighted with a distance kernel, and the kernel scale
@@ -16,10 +16,9 @@ Description: Estimates the scale of effect, the distance over which a landscape
 License: GPL-3
 Encoding: UTF-8
 LazyData: true
-Imports: digest, Rcpp, Matrix, cowplot, dplyr, fields, ggplot2,
-        insight, stats, utils, tools, unmarked, exactextractr, crayon,
-        parallel, optimParallel, AICcmodavg, methods, sf, graphics,
-        grDevices
+Imports: digest, Rcpp, Matrix, cowplot, fields, ggplot2, insight,
+        stats, utils, tools, unmarked, exactextractr, crayon, parallel,
+        optimParallel, AICcmodavg, methods, sf, graphics, grDevices
 LinkingTo: Rcpp, RcppArmadillo
 Depends: R (>= 4.3), terra
 Suggests: bayesplot, glmmTMB, TMB, RTMB (>= 2.0), tmbstan (>= 1.2.1),
@@ -39,8 +38,8 @@ Authors@R:
 Author: Bill Peterman [aut, cre] (ORCID:
     <https://orcid.org/0000-0001-5229-9268>)
 Maintainer: Bill Peterman <Peterman.73@osu.edu>
-Config/roxygen2/version: 8.0.0
+Config/roxygen2/version: 8.1.1
 NeedsCompilation: yes
-Packaged: 2026-11-19 16:16:25 UTC; peterman.73
+Packaged: 2026-12-19 14:14:46 UTC; peterman.73
 Repository: CRAN
-Date/Publication: 2026-11-19 18:40:10 UTC
+Date/Publication: 2026-12-19 23:10:02 UTC

@@ -162,7 +162,7 @@ plot(prof_full)
 fixed_inputs <- kernel_prep(pts = pts, raster_stack = land_rast,
                             max_D = 1700, kernel = "fixed", verbose = FALSE)
 
-# One start, the default for the smooth kernels
+# One start, at the same default value for every buffer
 opt_fixed_single <- multiScale_optim(mod, fixed_inputs, verbose = FALSE,
                                      start_strategy = "single")
 
@@ -179,6 +179,11 @@ data.frame(start  = c("single", "screen"),
                       opt_fixed$scale_est["land2", "Mean"]),
            logLik = c(logLik(opt_fixed_single$opt_mod),
                       logLik(opt_fixed$opt_mod)))
+
+## ----start-grid---------------------------------------------------------------
+# The five best grid points behind the default start of the full model
+start_grid <- diagnostics(opt_full)$start_grid$grid
+head(start_grid[order(-start_grid$log_likelihood), ], 5)
 
 ## ----compare-kernels----------------------------------------------------------
 # Prepare the same data with the two remaining kernels

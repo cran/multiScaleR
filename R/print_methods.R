@@ -1,31 +1,56 @@
 #' @keywords internal
 #' @noRd
 format_max_distance_warning <- function(diagnostics) {
+  # Objects without a stored diagnostic (older fits) or with an untriggered
+  # one get a generic headline.
+  fallback <- "The estimated scale of effect is more than half of max_D."
   if (is.null(diagnostics) || is.null(diagnostics$max_distance)) {
-    return(list(
-      headline = "The estimated scale of effect extends beyond the maximum distance specified.",
-      suggested_max_D = NA_real_
-    ))
+    return(list(headline = fallback, suggested_max_D = NA_real_))
   }
 
   diag <- diagnostics$max_distance
 
   if (!isTRUE(diag$triggered)) {
-    return(list(
-      headline = "The estimated scale of effect extends beyond the maximum distance specified.",
-      suggested_max_D = diag$suggested_max_D
-    ))
+    return(list(headline = fallback, suggested_max_D = diag$suggested_max_D))
   }
 
-  vars <- paste(diag$variables, collapse = ", ")
+  # Pair each flagged covariate with the distance that was compared with
+  # max_D, when the diagnostic stores distances named by covariate.
+  vars <- as.character(diag$variables)
+  labels <- vars
+  dist <- diag$effective_distance
+  if (length(vars) && !is.null(names(dist))) {
+    d <- unname(dist[vars])
+    labels <- ifelse(is.finite(d), paste0(vars, " (", round(d, 2), ")"), vars)
+  }
+  limit <- if (is.numeric(diag$max_D) && length(diag$max_D) == 1L) {
+    paste0(" (", diag$max_D, ")")
+  } else {
+    ""
+  }
   list(
     headline = paste0(
-      "The estimated scale of effect approaches or exceeds the current search extent",
-      if (nzchar(vars)) paste0(" for: ", vars) else "",
+      "The estimated scale of effect is more than half of max_D", limit,
+      if (length(labels)) paste0(" for: ", paste(labels, collapse = ", ")) else "",
       "."
     ),
     suggested_max_D = diag$suggested_max_D
   )
+}
+
+# Print the max_D warning. print(), summary(), and verbose multiScale_optim()
+# share it so they report the same covariates and advice.
+.msr_cat_max_distance_warning <- function(diagnostics) {
+  msg <- format_max_distance_warning(diagnostics)
+  s <- msg$suggested_max_D
+  suggest_txt <- if (length(s) == 1L && is.finite(s)) paste0(" >= ", round(s, 2)) else ""
+  cat(red("\n WARNING!!!\n",
+          msg$headline, "\n",
+          "Distances hold 90% of the kernel weight along a line, or are hard radii, as in `kernel_dist(..., dimension = \"1d\")`.\n",
+          "Cells beyond max_D are not used, so the estimate may depend on max_D.\n",
+          "Refit with " %+% blue$bold("max_D") %+% suggest_txt %+%
+            " in `kernel_prep()` and check that the estimate is stable.\n\n"))
+  invisible(msg)
 }
 
 .msr_print_next_run <- function(next_run) {
@@ -125,7 +150,7 @@ print.summary_multiScaleR <- function(x, dimension = NULL, ...){
   }
   dimension <- match.arg(dimension, c("2d", "1d"))
   cat("\nCall:\n")
-  print(x$call)
+  .msr_print_call(x$call)
 
   cat("\n\nKernel used:\n")
   cat(x$kernel)
@@ -133,10 +158,15 @@ print.summary_multiScaleR <- function(x, dimension = NULL, ...){
   cat("\n\n***** Optimized Scale of Effect *****\n\n")
   print(x$opt_scale)
   hard_radius <- x$hard_radius
+  .msr_print_clogit_scale_note(x$backend, rownames(x$opt_scale), hard_radius)
   if (length(hard_radius)) {
     cat("\nRadius (map units) for: ", paste(hard_radius, collapse = ", "), ".\n", sep = "")
     cat("Hard-radius effects change in steps as cells enter the buffer. ")
-    if (is.null(x$diagnostics$radius_profile)) {
+    if (identical(x$backend, "conditional_logit")) {
+      # Step-selection fits have no calibrated scale intervals to profile.
+      cat("Scale intervals are unavailable for conditional_logit fits; ")
+      cat("use `profile_sigma(x)` to view the log-likelihood across radii.\n")
+    } else if (is.null(x$diagnostics$radius_profile)) {
       cat("Hessian standard errors are omitted; use `summary(x, profile = TRUE)` ")
       cat("for profile-likelihood limits.\n")
     } else {
@@ -152,9 +182,21 @@ print.summary_multiScaleR <- function(x, dimension = NULL, ...){
     cat("reported standard errors remain Hessian-based approximations.\n")
     if (any(scale_ci_method == "profile-bound-limited"))
       cat("Some profile limits reach search bounds; those limits are not fully resolved.\n")
+    if (any(scale_ci_method == "profile-unresolved"))
+      cat("Some profile limits are unresolved and appear as NA.\n")
   } else if (!is.null(scale_ci_method) && any(scale_ci_method == "log_wald")) {
     cat("\nScale confidence limits use joint observed information on the log scale.\n")
+    # joint_mixed reports withheld scales below, even when none has a limit.
+    if (!identical(x$backend, "joint_mixed"))
+      .msr_print_analytic_scale_se(x$opt_scale, x$diagnostics$profile_glm)
+  } else if (.msr_analytic_backend(x)) {
+    # Every analytic scale SE is withheld: name them and the reasons here,
+    # under the table, as the refit summary does for bounded scales.
+    cat("\n")
+    .msr_print_analytic_scale_se(x$opt_scale, x$diagnostics$profile_glm)
   }
+  if (identical(x$backend, "joint_mixed"))
+    .msr_print_mixed_scale_se(x$diagnostics$joint_mixed)
   cat("\n\n  ==================================== ")
 
   if(!is.null(x$opt_shape)){
@@ -177,30 +219,35 @@ print.summary_multiScaleR <- function(x, dimension = NULL, ...){
   if (.msr_analytic_backend(x)) {
     cat("Coefficient summary below is conditional on fitted kernel parameters.\n")
     cat("Use vcov(fit) and predict(fit, se.fit = TRUE) for joint uncertainty.\n")
-    if (length(x$diagnostics$profile_glm$reasons))
+    held <- x$diagnostics$profile_glm$joint_conditional_on
+    if (length(held))
+      cat("Joint Wald uncertainty holds ", paste(held, collapse = ", "),
+          " fixed at the search bound.\n", sep = "")
+    else if (length(x$diagnostics$profile_glm$reasons))
       cat("Joint Wald uncertainty unavailable: ",
           paste(x$diagnostics$profile_glm$reasons, collapse = "; "), ".\n", sep = "")
   }
   if(any(grepl("^unmarked", class(x$fitted_mod)))) {
     print(x$fitted_mod)
   } else {
-    print(summary(x$fitted_mod))
+    native_summary <- summary(x$fitted_mod)
+    printed <- tryCatch({ print(native_summary); NULL }, error = function(e) e)
+    if (inherits(printed, "error")) {
+      # Some native print methods fail on an undefined quantity, for example
+      # MASS with an NA theta standard error at the Poisson limit. Show the
+      # coefficient table rather than losing the rest of the summary.
+      cat("\n(The native model summary could not be printed: ",
+          conditionMessage(printed), ")\n", sep = "")
+      coefs <- tryCatch(stats::coef(native_summary), error = function(e) NULL)
+      if (is.matrix(coefs)) stats::printCoefmat(coefs)
+    }
   }
 
   # Warning Messages --------------------------------------------------------
 
 
   if(1 %in% x$warn_message){
-    msg <- format_max_distance_warning(x$diagnostics)
-    suggest_txt <- if (is.finite(msg$suggested_max_D)) {
-      paste0(" to >= ", round(msg$suggested_max_D, 2))
-    } else {
-      ""
-    }
-    cat(red("\n WARNING!!!\n",
-            msg$headline, "\n",
-            "Consider increasing " %+% blue$bold("max_D") %+% " in `kernel_prep`" %+%
-              suggest_txt %+% " to ensure accurate estimation of scale.\n\n"))
+    .msr_cat_max_distance_warning(x$diagnostics)
   }
 
   if(2 %in% x$warn_message){
@@ -246,8 +293,12 @@ print.summary_multiScaleR <- function(x, dimension = NULL, ...){
 #'   report. Its elements:
 #'   * `opt_scale`: data frame with one row per optimized covariate and columns
 #'     `Mean` (estimated sigma, map units), `SE`, `2.5%`, and `97.5%`. Its
-#'     `interval_method` attribute records `"wald"` or `"profile"` for each
-#'     row.
+#'     `interval_method` attribute records how each row's limits were found,
+#'     such as `"wald"`, `"log_wald"`, `"profile"`, or `"unavailable"`.
+#'     Profile limits that reach a search bound are labeled `"profile_bound"`
+#'     by the default refit backend and `"profile-bound-limited"` by the
+#'     analytic and joint mixed backends. A row with an unresolved endpoint
+#'     has `NA` for that endpoint and uses `"profile-unresolved"`.
 #'   * `opt_shape`: the same table for the shape parameter under
 #'     `kernel = "expow"`, otherwise `NULL`.
 #'   * `opt_dist_1d`: distances in map units, with columns `Mean`, `2.5%`, and
@@ -263,7 +314,7 @@ print.summary_multiScaleR <- function(x, dimension = NULL, ...){
 #'   * `dimension`: the selected definition, `"2d"` or `"1d"`.
 #'   * `prob`: the cumulative weight proportion used for the distances.
 #'   * `fitted_mod`: the model refit at the estimated scales (`opt_mod` of the
-#'     fit).
+#'     fit, or the native `survival` model inside an `amt` wrapper).
 #'   * `kernel`: the kernel name.
 #'   * `hard_radius`: names of covariates whose scale is a hard radius.
 #'   * `diagnostics`, `warn_message`, `next_run`, `call`: copied from the fit;
@@ -284,8 +335,7 @@ print.summary_multiScaleR <- function(x, dimension = NULL, ...){
 #' Kernel-scale limits default to Wald intervals from the Hessian. For
 #' hard-radius landscape and unweighted surface metrics, and every radius
 #' estimated under `kernel = "fixed"`, Hessian standard errors and Wald limits
-#' are shown as `NA`; use `profile = TRUE` for profile-likelihood limits. An
-#' error during profiling is reported rather than returning invalid limits.
+#' are shown as `NA`. Set `profile = TRUE` for profile-likelihood limits.
 #'
 #' Set `dimension = "1d"` to keep the original `opt_dist` and `opt_distance`
 #' values in existing scripts. For extraction that does not depend on the
@@ -296,31 +346,65 @@ print.summary_multiScaleR <- function(x, dimension = NULL, ...){
 #'
 #' # Profile-likelihood intervals
 #'
-#' The default refit backend caches profile results during the current R
-#' session; the analytic backends recompute them. Set
-#' `options(multiScaleR.profile_cache_max_bytes = 64 * 1024^2)` to bound the
-#' retained cache entries (64 MiB by default), or set it to zero to disable
-#' caching and clear retained entries at the next profile request. Oversized
-#' entries and custom refits are computed without the cache. A failure to
-#' store a cache key warns and computes the same intervals directly, while
-#' numerical profile failures still raise errors. The returned refit scale
-#' table records cache availability in its `profile_cache` attribute. The
-#' option bounds retained entries, not temporary key construction or the
-#' memory used by the numerical profile.
+#' A profile-likelihood interval for sigma holds the values whose
+#' log-likelihood, with the model's other parameters refitted, stays within
+#' 1.92 units of the maximum (half the 95% chi-square quantile with one degree
+#' of freedom). The search starts at the estimate and moves outward on each
+#' side until it first leaves the cutoff, then locates the crossing, so each
+#' limit bounds the supported range next to the estimate. A second supported
+#' range farther out can be missed. [profile_sigma()] draws the whole curve.
 #'
+#' The `interval_method` attribute of `opt_scale` labels each row:
+#' * `"profile"`: both limits were located.
+#' * `"profile_bound"` (default refit backend) or `"profile-bound-limited"`
+#'   (analytic and joint mixed backends): the log-likelihood stays within the
+#'   cutoff all the way to `min_D` or `max_D`, so that limit is the search
+#'   bound, not a confidence limit. Increase `max_D` in [kernel_prep()] and
+#'   refit before you rely on it.
+#' * `"profile-unresolved"`: no refit could settle a limit, so it is `NA`.
+#'   Draw that covariate with [profile_sigma()], then refit with more starting
+#'   values or a wider search range before you report it.
+#'
+#' Refits that stop early are restarted, and values at or above the cutoff are
+#' rechecked from the original starting values. Before it searches, the model
+#' is refit with the covariate's terms set to zero. When that model lies within
+#' the cutoff, every sigma in the search range is supported, both limits are
+#' the search bounds, and no search is needed ([profile_sigma()] lists when
+#' this check applies). Some problems stop with an error instead of giving an
+#' `NA` limit, for example a stored call that cannot be refitted, or a profile
+#' refit that finds a higher likelihood than the fit, which means the fit
+#' missed a better optimum. Refit with additional starts in those cases.
+#'
+#' Completed intervals are cached for the R session.
+#' `options(multiScaleR.profile_cache_max_bytes = 64 * 1024^2)` sets the limit
+#' (64 MiB by default), and `0` disables the cache.
+#'
+#' Two kinds of fit have no profile intervals. For a fit with a declared
+#' `radius_grid` (see [multiScale_optim()]), `profile = TRUE` warns and
+#' returns the summary with the ordinary limits: `NA` for the hard radii and
+#' Wald limits, conditional on the selected radii, for any smooth scale.
+#' Inspect `diagnostics(object)$radius_profile` for the candidate
+#' likelihoods. For `backend = "conditional_logit"`, scale uncertainty is not
+#' calibrated, so `profile = TRUE` warns and returns `NA` scale limits; use
+#' [profile_sigma()] to view the log-likelihood across sigma.
 #' # Analytic backends
 #'
 #' For `backend = "profile_glm"` or `"joint_nb2"`, default scale limits use
 #' joint information on the log scale and are omitted when the
-#' identifiability checks fail (see [multiScaleR-fitting-methods]). A returned
+#' identifiability checks fail (see [multiScaleR-fitting-methods]).
+#' `backend = "joint_mixed"` reports the same log-scale Wald limits from its
+#' joint Hessian, one scale at a time. A returned
 #' Wald interval describes the local curvature around the selected optimum
 #' and can extend beyond the searched scale range. Coverage can fall below the
 #' nominal level even for an interior fit, so inspect the likelihood over the
 #' admissible range when scale inference matters.
 #'
-#' With `profile = TRUE`, the analytic summary follows the connected
-#' likelihood region around the fitted scale, and an endpoint at a search
-#' bound is labeled bound-limited. For a supported one-scale NB2 fit,
+#' With `profile = TRUE`, the analytic and `"joint_mixed"` summaries follow
+#' the connected likelihood region around the fitted scale, and an endpoint
+#' at a search bound is labeled bound-limited. A `"joint_mixed"` profile
+#' refits the native `glmmTMB` model at each candidate sigma and reports
+#' limits for every scale, including one whose standard error is withheld
+#' (see [multiScaleR-fitting-methods]). For a supported one-scale NB2 fit,
 #' [scale_inference()] checks the full range and reports the regions it
 #' detects. If a full-range profile suggests a competing optimum, compare
 #' additional starts, including both bounds. The printed coefficient summary
@@ -366,21 +450,12 @@ summary.multiScaleR <- function(object, profile = FALSE,
     stop("`profile` must be TRUE or FALSE.")
   }
   object <- .msr_refit_bound_view(object)
-  if (identical(object$backend, "conditional_logit"))
-    object$opt_mod <- .analysis_model(object$opt_mod)
+  # Summaries read the native model inside amt wrappers (fit_clogit,
+  # fit_issf) under every backend; insight and stats cannot read the wrapper.
+  object$opt_mod <- .analysis_model(object$opt_mod)
 
-  if(any(class(object$opt_mod) == 'gls')){
-    df <- object$opt_mod$dims$N - object$opt_mod$dims$p
-    names <- all.vars(formula(object$opt_mod)[-2])
-
-  } else if(any(grepl("^unmarked", class(object$opt_mod)))){
-    df <- dim(object$opt_mod@data@y)[1]
-    names <- .unmarked_model_predictors(object$opt_mod)
-
-  } else {
-    df <- get_df(object$opt_mod, type = "residual")
-    names <- all.vars(formula(object$opt_mod)[-2])
-  }
+  # One residual df for the t quantile of the Wald scale limits.
+  df <- .msr_residual_df(object$opt_mod)
 
   tab_scale <- scale_ci_table(object = object,
                               df = df,
@@ -493,7 +568,7 @@ summary.multiScaleR <- function(object, profile = FALSE,
 print.multiScaleR <- function(x, dimension = c("2d", "1d"), prob = 0.9, ...){
   dimension <- match.arg(dimension)
   cat("\nCall:\n")
-  print(x$call)
+  .msr_print_call(x$call)
 
   cat('\n\nKernel used: \n')
   cat(x$kernel_inputs$kernel)
@@ -507,9 +582,16 @@ print.multiScaleR <- function(x, dimension = c("2d", "1d"), prob = 0.9, ...){
   cat("\n\n***** Optimized Scale of Effect *****\n\n")
   print(display_scale)
   .msr_print_refit_bounds(display_fit$diagnostics)
+  .msr_print_mixed_scale_se(x$diagnostics$joint_mixed)
+  .msr_print_clogit_scale_note(x$backend, rownames(display_scale), hard_radius)
+  if (.msr_analytic_backend(x))
+    .msr_print_analytic_scale_se(display_scale, x$diagnostics$profile_glm,
+                                 leading_newline = TRUE)
   if (length(hard_radius)) {
     cat("\nRadius (map units) for: ", paste(hard_radius, collapse = ", "), ". ", sep = "")
-    if (is.null(x$diagnostics$radius_profile)) {
+    if (identical(x$backend, "conditional_logit")) {
+      cat("Use `profile_sigma(x)` to view the log-likelihood across radii.\n")
+    } else if (is.null(x$diagnostics$radius_profile)) {
       cat("Use `summary(x, profile = TRUE)` for radius intervals.\n")
     } else {
       cat("Use `diagnostics(x)$radius_profile` for candidate likelihoods.\n")
@@ -537,7 +619,11 @@ print.multiScaleR <- function(x, dimension = c("2d", "1d"), prob = 0.9, ...){
   cat("\n\n ***** Fitted Model *****\n")
   if (.msr_analytic_backend(x)) {
     cat("Conditional GLM at the optimized kernel parameters.\n")
-    if (length(x$uncertainty$reasons))
+    held <- if (isTRUE(x$uncertainty$available)) NULL else x$uncertainty$joint_conditional_on
+    if (length(held))
+      cat("Joint Wald uncertainty holds ", paste(held, collapse = ", "),
+          " fixed at the search bound.\n", sep = "")
+    else if (length(x$uncertainty$reasons))
       cat("Joint Wald uncertainty unavailable: ",
           paste(x$uncertainty$reasons, collapse = "; "), ".\n", sep = "")
   }
@@ -547,16 +633,7 @@ print.multiScaleR <- function(x, dimension = c("2d", "1d"), prob = 0.9, ...){
   # Warning Messages --------------------------------------------------------
 
   if(1 %in% x$warn_message){
-    msg <- format_max_distance_warning(x$diagnostics)
-    suggest_txt <- if (is.finite(msg$suggested_max_D)) {
-      paste0(" to >= ", round(msg$suggested_max_D, 2))
-    } else {
-      ""
-    }
-    cat(red("\n WARNING!!!\n",
-            msg$headline, "\n",
-            "Consider increasing " %+% blue$bold("max_D") %+% " in `kernel_prep`" %+%
-              suggest_txt %+% " to ensure accurate estimation of scale.\n\n"))
+    .msr_cat_max_distance_warning(x$diagnostics)
   }
 
   if(2 %in% x$warn_message){
@@ -612,8 +689,14 @@ print.multiScaleR_data <- function(x, ...){
     cat("cell-level data not stored (lean mode; `store_cell_data = FALSE`)")
   }
   cat("\nDistance binning:\n")
-  if (!is.null(x$binned)) {
-    cat(paste0("enabled (", x$binned$nbins, " distance bins per covariate)"))
+  if (!is.null(x$binned) || !is.null(x$surface_binned)) {
+    nb <- if (!is.null(x$binned)) x$binned$nbins else x$surface_binned$nbins
+    cat(paste0("enabled (", nb, " distance bins per covariate)"))
+    if (!is.null(x$binned$breaks))
+      cat("\nBin edges: declared extraction envelope (bin_domain = \"envelope\")")
+    if (!is.null(x$surface_binned))
+      cat(paste0("\nBinned weighted surface metrics: ",
+                 paste(x$surface_binned$covariates, collapse = ", ")))
   } else {
     cat("disabled (exact per-cell evaluation)")
   }
@@ -636,12 +719,113 @@ print.multiScaleR_data <- function(x, ...){
   invisible(NULL)
 }
 
+# joint_mixed scale SEs: name any withheld scale and its reason. Fits saved
+# before per-scale SEs existed have no `scale_se_reasons` and print nothing.
+.msr_print_mixed_scale_se <- function(jm) {
+  reasons <- jm$scale_se_reasons
+  if (is.null(reasons)) return(invisible(NULL))
+  withheld <- reasons[!is.na(reasons) & reasons != "available"]
+  if (length(withheld))
+    cat("\nScale SE withheld for ", paste0(names(withheld), " (", withheld, ")",
+        collapse = ", "), ". See diagnostics(x)$joint_mixed.\n", sep = "")
+  if (length(jm$scale_se_conditional_on))
+    cat("Other scale SEs hold ", paste(jm$scale_se_conditional_on, collapse = ", "),
+        " fixed at the search bound.\n", sep = "")
+  cat("Coefficient and prediction uncertainty condition on the selected scales.\n")
+  invisible(NULL)
+}
+
 # Print only on explicit reporting, or when the fit's verbose switch permits it.
 .msr_print_refit_bounds <- function(diagnostics) {
-  if (isTRUE(diagnostics$refit_hessian$bounds$active_boundary)) {
-    cat("\nA smooth kernel parameter reaches an optimization bound. ")
-    cat("Outer Wald SEs and limits are withheld.\n")
+  rh <- diagnostics$refit_hessian
+  if (isTRUE(rh$bounds$active_boundary)) {
+    p <- rh$bounds$parameters
+    hit <- p$parameter[p$smooth & (p$at_lower | p$at_upper)]
+    cat("\nAt an optimization bound: ", paste(hit, collapse = ", "),
+        ". Wald SEs and limits are withheld for ",
+        if (length(hit) > 1L) "these parameters" else "this parameter", ".\n", sep = "")
+    if (length(rh$conditional_on))
+      cat("Wald SEs for the other smooth parameters hold the bounded ones fixed.\n")
     cat("Coefficient uncertainty still conditions on the selected kernels.\n")
+  }
+  # Curvature that cannot support Wald SEs. `curvature_status` keeps the
+  # original Hessian result when a bound later replaced `status`; fits saved
+  # before it existed have `status` only.
+  curvature <- if (is.null(rh$curvature_status)) rh$status else rh$curvature_status
+  if (any(rh$active) && identical(curvature, "hessian_includes_failed_refit")) {
+    cat("\nA model refit failed while the Hessian was computed, so Wald SEs and ",
+        "limits for the scales are withheld.\nUse `summary(x, profile = TRUE)` ",
+        "for profile-likelihood limits; see diagnostics(x)$refit_hessian.\n", sep = "")
+  } else if (any(rh$active) && identical(curvature, "invalid_hessian")) {
+    cat("\nThe Hessian at the estimates could not be inverted, so Wald SEs and ",
+        "limits for the scales are withheld.\nUse `summary(x, profile = TRUE)` ",
+        "for profile-likelihood limits; see diagnostics(x)$refit_hessian.\n", sep = "")
+  }
+  invisible(NULL)
+}
+
+# Step-selection fits withhold smooth-scale uncertainty by design. Hard radii
+# already get their own pointer beside the radius line.
+.msr_print_clogit_scale_note <- function(backend, scales, hard_radius) {
+  if (identical(backend, "conditional_logit") && length(setdiff(scales, hard_radius)))
+    cat("\nScale SEs and limits are not reported for conditional_logit fits; ",
+        "use `profile_sigma(x)` to view the log-likelihood across sigma.\n", sep = "")
+  invisible(NULL)
+}
+
+# Analytic backends (profile_glm, joint_nb2): name the scale SEs that are
+# withheld, and the bounded kernel parameters that the remaining scale SEs
+# hold fixed (per-scale SEs from the reduced observed information).
+.msr_print_analytic_scale_se <- function(scale_tab, pg, leading_newline = FALSE) {
+  if (is.null(pg) || is.null(scale_tab)) return(invisible(NULL))
+  withheld <- rownames(scale_tab)[!is.finite(scale_tab$SE)]
+  bounded <- pg$scale_se_conditional_on
+  if (leading_newline && (length(withheld) || length(bounded))) cat("\n")
+  if (length(withheld) && length(withheld) == nrow(scale_tab)) {
+    cat("Scale SEs and limits are withheld for ", paste0("sigma:", withheld, collapse = ", "),
+        if (length(pg$reasons)) paste0(" (", paste(pg$reasons, collapse = "; "), ")"),
+        ". See diagnostics(x)$profile_glm.\n", sep = "")
+  } else if (length(withheld)) {
+    cat("Scale SEs failing their own checks are withheld for ",
+        paste0("sigma:", withheld, collapse = ", "),
+        "; see diagnostics(x)$profile_glm.\n", sep = "")
+  }
+  if (length(bounded))
+    cat("Other scale SEs hold ", paste(bounded, collapse = ", "),
+        " fixed at the search bound.\n", sep = "")
+  invisible(NULL)
+}
+
+# A call made through do.call() holds its evaluated arguments, such as the
+# fitted model and the prepared inputs, and deparsing them can take minutes.
+# Replace every argument that is not a symbol, a call, or a short constant
+# with a placeholder naming its class, for example `<glm>`. An inlined
+# function in the function position becomes its name when it is
+# multiScale_optim(), otherwise `<function>`.
+.msr_compact_call <- function(call) {
+  if (!is.call(call)) return(call)
+  keep <- function(a) is.null(a) || is.symbol(a) || is.call(a) ||
+    (is.atomic(a) && length(a) <= 10L &&
+       all(names(attributes(a)) %in% "names"))
+  parts <- as.list(call)
+  fun <- parts[[1L]]
+  if (!is.symbol(fun) && !is.call(fun))
+    parts[[1L]] <- if (identical(fun, multiScale_optim)) quote(multiScale_optim) else
+      as.name("<function>")
+  for (i in seq_along(parts)[-1L]) {
+    a <- parts[[i]]
+    if (!keep(a)) parts[[i]] <- as.name(paste0("<", class(a)[1L], ">"))
+  }
+  as.call(parts)
+}
+
+# Print a stored call compactly. Ordinary calls print exactly as before.
+.msr_print_call <- function(call) {
+  compact <- .msr_compact_call(call)
+  if (identical(compact, call)) {
+    print(call)
+  } else {
+    cat(deparse(compact, backtick = FALSE), sep = "\n")
   }
   invisible(NULL)
 }

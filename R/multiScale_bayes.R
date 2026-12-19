@@ -39,8 +39,9 @@
 #' @param row_id Optional name of a column in `data` that matches each row to
 #'   its prepared landscape, an entry of `inputs$binned$point_ids` (or a row
 #'   name of `inputs$kernel_dat` for surface-only inputs). The default `NULL`
-#'   matches the row names of `data`. IDs may repeat, so repeated visits can
-#'   share one static landscape. With one map per year, use site-year IDs so
+#'   matches the row names of `data`. IDs may repeat, so repeated visits, or
+#'   several species counted at one site, can share one static landscape.
+#'   With one map per year, use site-year IDs so
 #'   each row reads the map for its own year. The name is kept with the fit
 #'   and reused by `predict()` and `simulate()`.
 #' @param priors Named list of prior settings to change. Settings you leave
@@ -104,9 +105,21 @@
 #' Joint Laplace and uncorrected marginal Laplace are exploratory. In matched
 #' simulations they disagreed with full sampling about annual-scale
 #' probabilities even when their own numerical checks passed. Confirm every
-#' quantity you report with `"sample"` or `"slice"`.
+#' quantity you report with `"sample"` or `"slice"`. Joint Laplace warns
+#' whenever a scale formula has a random intercept, such as `(1 | year)`,
+#' because it overstated the between-group SD of log scale in every
+#' comparison with NUTS.
 #' `vignette("v15-bayesian-computation", package = "multiScaleR")` compares
 #' the methods on one model and shows what to do when a fit struggles.
+#'
+#' Simulation-based calibration on the bundled annual design found NUTS
+#' calibrated: its 95% intervals held the true values in 0.91 to 0.97 of 198
+#' simulated data sets for all 24 quantities. Joint Laplace and uncorrected
+#' marginal Laplace intervals held the site-effect SD in 3% of the data sets
+#' and the NB2 size in 42% and 44%, so `summary()` marks them as exploratory.
+#' The importance-corrected marginal method passed, but took longer than
+#' NUTS. Two designs do not establish calibration in general, and
+#' `inference_metadata$uncertainty$calibration` remains `"not_established"`.
 #'
 #' Preparation, NUTS, slice sampling, and joint Laplace accept several
 #' landscape predictors and additive or crossed random intercepts. Marginal
@@ -229,6 +242,21 @@
 #' the response formula changes baseline abundance or occurrence. A year
 #' effect in the scale formula changes how far the landscape effect reaches.
 #'
+#' ## Give each species its own scale
+#'
+#' A community model stacks the surveys, with one row per species and site,
+#' and points every row at its site's landscape through `row_id`. With
+#' `count ~ 0 + species + species:habitat` as the response formula and
+#' `scales = list(habitat = ~ trait + (1 | species))`, each species has its
+#' own intercept, habitat coefficient, and scale, a species-level trait shifts
+#' the typical log scale, and tau measures the scatter around that trend. This
+#' use is experimental. Fit it with NUTS or slice sampling (joint Laplace
+#' warns), fit it with `scale_group_sd = 0.5` and `1` and report both, and do
+#' not pool when a no-pooling fit (`~ 0 + species`) shows that most species'
+#' scales are unidentified.
+#' `vignette("v13-bayesian-scales", package = "multiScaleR")` works through a
+#' community example.
+#'
 #' ## Expand a dot in a scale formula
 #'
 #' A dot expands every column of `data`, including the response and the
@@ -324,6 +352,18 @@
 #'   scale, or `NULL` for Poisson and binomial models.
 #' * `diagnostics`: the fit's stored checks, described on the class page
 #'   [multiScaleR_bayes-class].
+#' * `group_sd_caution`: present only for joint Laplace and uncorrected
+#'   marginal Laplace fits of models with group SDs. A sentence that names
+#'   the group-SD terms whose intervals to treat as exploratory. The
+#'   `group_sd` tables of these fits gain a logical column `exploratory`,
+#'   `TRUE` on every row. No row is dropped and no number changes. See
+#'   "Choose a computation method" for the evidence.
+#' * `dispersion_caution`: present only when such a fit is of an NB2 model. A
+#'   sentence that says to treat the NB2 size as exploratory. The
+#'   `dispersion` table gains the same `exploratory` column.
+#'
+#' For these fits, `summary()` also repeats the cautions in a message, which
+#' `suppressMessages()` silences.
 #'
 #' Summary intervals are marginal central 95% intervals for individual
 #' quantities, not a joint band. `mean` and `sd` are summaries of the draws.
@@ -440,7 +480,13 @@
 #' weak scale identification, and dependence between group SDs and year
 #' effects can make the pooling and the intervals inaccurate even when the
 #' checks pass. Compare important results with `method = "sample"`,
-#' especially with few years or weak landscape effects. `chains`, `iter`, and
+#' especially with few years or weak landscape effects. A scale formula with
+#' a random intercept, such as `(1 | year)` or `(1 | species)`, triggers a
+#' warning. Joint Laplace overstated the between-group SD of log scale in
+#' every comparison with NUTS, for annual scales in
+#' `vignette("v15-bayesian-computation", package = "multiScaleR")` and for
+#' species scales in simulated communities, so the pooling of group scales
+#' is unreliable. The warning leaves the fit unchanged. `chains`, `iter`, and
 #' `warmup` are unused.
 #'
 #' ## Marginal Laplace approximation
@@ -461,6 +507,11 @@
 #' carries competing conditional modes. A failed node stops the fit rather
 #' than being dropped. Conditional skewness, remaining multimodality, and
 #' response-SD uncertainty still call for comparison with full sampling.
+#' The method suits a first look at the scale coefficients and the group SD.
+#' Take the group scales you report, such as each species' scale in a
+#' community model, from NUTS or slice sampling. In simulated communities it
+#' usually agreed with NUTS about the trait effect and tau, but it misplaced
+#' some species' scales by up to a factor of three.
 #'
 #' ## Importance correction
 #'

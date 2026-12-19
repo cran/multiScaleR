@@ -74,15 +74,35 @@ test_that("a fixed kernel screens starting values by default", {
             as.numeric(logLik(single$opt_mod)))
 })
 
-test_that("smooth kernels keep the single default start", {
+test_that("smooth kernels start from a coarse grid by default", {
   skip_on_cran()
   ex <- running_example("gaussian")
   fit <- multiScale_optim(ex$mod, ex$inputs, n_cores = 1, verbose = FALSE)
   single <- multiScale_optim(ex$mod, ex$inputs, n_cores = 1, verbose = FALSE,
                              start_strategy = "single")
   expect_null(diagnostics(fit)$start_stall)
-  expect_equal(fit$scale_est, single$scale_est)
-  expect_equal(fit$optim_results$counts, single$optim_results$counts)
+  grid <- diagnostics(fit)$start_grid
+  expect_identical(grid$method, "grid")
+  expect_equal(grid$points, 25L)
+  expect_equal(nrow(grid$grid), 25L)
+  expect_null(diagnostics(single)$start_grid)
+  # On this surface both starts reach the same optimum, and the standard
+  # errors come from the same Hessian.
+  expect_equal(fit$scale_est$Mean, single$scale_est$Mean, tolerance = 1e-4)
+  expect_equal(fit$scale_est$SE, single$scale_est$SE, tolerance = 1e-3)
+  expect_equal(as.numeric(logLik(fit$opt_mod)),
+               as.numeric(logLik(single$opt_mod)), tolerance = 1e-6)
+  # "single" keeps the earlier search exactly.
+  par0 <- rep(seq((ex$inputs$min_D / ex$inputs$unit_conv) * 5, 0.8,
+                  length = 5)[2], 2)
+  earlier <- optim(par0, kernel_scale_fn, hessian = TRUE,
+                   lower = rep(ex$inputs$min_D / ex$inputs$unit_conv, 2),
+                   upper = rep(1, 2), method = "L-BFGS-B", fitted_mod = ex$mod,
+                   d_list = ex$inputs$d_list, cov_df = ex$inputs$raw_cov,
+                   control = list(maxit = 1000), kernel = "gaussian",
+                   join_by = NULL, opt_context = single$opt_context)
+  expect_identical(single$optim_results$par, earlier$par)
+  expect_identical(single$optim_results$hessian, earlier$hessian)
 })
 
 test_that("a start where every refit fails warns with the refit remedy", {
@@ -147,4 +167,89 @@ test_that("a default start returned after a failed line search is flagged", {
     opt_results = stalled, start = 0.244, lower = 0.01, upper = 1,
     unit_conv = 1700, covariates = "land1", hard_only = FALSE,
     screened = FALSE, default_start = FALSE))
+})
+
+# Refits that fail next to a supplied start freeze L-BFGS-B: one failed
+# finite-difference neighbor returns the penalty, the gradient becomes huge,
+# and the line search gives up after about 20 trials with code 52, returning
+# the start exactly. The Hessian at the start then includes a failed refit.
+stall_args <- function(opt_results, ...) {
+  c(list(opt_results = opt_results, start = c(0.22, 0.06), lower = c(0.03, 0.03),
+         upper = c(1, 1), unit_conv = 3000, covariates = c("a", "b"),
+         hard_only = FALSE, screened = FALSE), list(...))
+}
+frozen_search <- list(par = c(0.22, 0.06), value = 169.9, convergence = 52L,
+                      counts = c(`function` = 21L, gradient = 21L),
+                      message = "ERROR: ABNORMAL_TERMINATION_IN_LNSRCH")
+
+test_that("a supplied start returned next to failed refits is flagged", {
+  stall <- multiScaleR:::.msr_start_stall_diagnostic
+  diag <- do.call(stall, stall_args(frozen_search, default_start = FALSE,
+    curvature_status = "hessian_includes_failed_refit"))
+  expect_true(diag$triggered)
+  expect_identical(diag$reason, "refit_failed_near_start")
+  expect_match(diag$message, "not estimates")
+  expect_equal(unname(diag$start), c(660, 180))
+
+  # The default start gets the same reason, not "no_progress".
+  diag <- do.call(stall, stall_args(frozen_search, default_start = TRUE,
+    curvature_status = "hessian_includes_failed_refit"))
+  expect_identical(diag$reason, "refit_failed_near_start")
+
+  # A failed search with no usable curvature at the start is flagged too.
+  diag <- do.call(stall, stall_args(frozen_search, default_start = FALSE,
+    curvature_status = "invalid_hessian"))
+  expect_identical(diag$reason, "no_progress")
+
+  # A start whose own refit failed keeps its reason.
+  failed <- utils::modifyList(frozen_search, list(value = 1e6^10))
+  diag <- do.call(stall, stall_args(failed, default_start = FALSE,
+    curvature_status = "hessian_includes_failed_refit"))
+  expect_identical(diag$reason, "refit_failed")
+})
+
+test_that("a supplied start that is already the optimum stays unflagged", {
+  stall <- multiScaleR:::.msr_start_stall_diagnostic
+  optimal <- list(par = c(0.22, 0.06), value = 100, convergence = 0L,
+                  counts = c(`function` = 3L, gradient = 3L))
+  expect_null(do.call(stall, stall_args(optimal, default_start = FALSE,
+    curvature_status = "available")))
+  # A noisy objective can stop a line search at a true optimum.
+  expect_null(do.call(stall, stall_args(frozen_search, default_start = FALSE,
+    curvature_status = "available")))
+  # A search that moved is never flagged.
+  moved <- utils::modifyList(frozen_search, list(par = c(0.25, 0.06)))
+  expect_null(do.call(stall, stall_args(moved, default_start = FALSE,
+    curvature_status = "hessian_includes_failed_refit")))
+})
+
+test_that("multiScale_optim() reports a supplied start frozen by failed refits", {
+  skip_on_cran()
+  ex <- running_example("gaussian")
+  p0 <- c(0.3, 0.3)
+  # Refits fail whenever the first sigma exceeds its start, as when a glmmTMB
+  # refit on one side of the start has a non-positive-definite Hessian.
+  orig <- multiScaleR:::kernel_scale_fn
+  local_mocked_bindings(
+    kernel_scale_fn = function(par, ..., mod_return = NULL) {
+      if (is.null(mod_return) && par[1] > p0[1]) return(1e6^10)
+      orig(par, ..., mod_return = mod_return)
+    },
+    .package = "multiScaleR")
+  warnings <- character()
+  fit <- withCallingHandlers(
+    multiScale_optim(ex$mod, ex$inputs, par = p0, n_cores = 1, verbose = FALSE),
+    warning = function(w) {
+      warnings <<- c(warnings, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    })
+  expect_identical(fit$optim_results$convergence, 52L)
+  expect_identical(as.numeric(fit$optim_results$par), p0)
+  stall <- diagnostics(fit)$start_stall
+  expect_identical(stall$reason, "refit_failed_near_start")
+  expect_true(any(grepl("Model refits next to them", warnings)))
+  expect_false(any(grepl("estimates stand", warnings)))
+  expect_true("start_stall" %in% fit$next_run$flags)
+  expect_match(fit$next_run$action, "do not reuse them")
+  expect_output(print(fit), "Model refits next to them")
 })

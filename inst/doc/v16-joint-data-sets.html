@@ -1,0 +1,1235 @@
+<!DOCTYPE html>
+
+<html>
+
+<head>
+
+<meta charset="utf-8" />
+<meta name="generator" content="pandoc" />
+<meta http-equiv="X-UA-Compatible" content="IE=EDGE" />
+
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+
+<meta name="author" content="Bill Peterman" />
+
+
+<title>16. Combine Data Sets to Estimate a Shared Scale of Effect</title>
+
+<script>// Pandoc 2.9 adds attributes on both header and div. We remove the former (to
+// be compatible with the behavior of Pandoc < 2.8).
+document.addEventListener('DOMContentLoaded', function(e) {
+  var hs = document.querySelectorAll("div.section[class*='level'] > :first-child");
+  var i, h, a;
+  for (i = 0; i < hs.length; i++) {
+    h = hs[i];
+    if (!/^h[1-6]$/i.test(h.tagName)) continue;  // it should be a header h1-h6
+    a = h.attributes;
+    while (a.length > 0) h.removeAttribute(a[0].name);
+  }
+});
+</script>
+
+<style type="text/css">
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+span.underline{text-decoration: underline;}
+div.column{display: inline-block; vertical-align: top; width: 50%;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+</style>
+
+
+
+<style type="text/css">
+code {
+white-space: pre;
+}
+.sourceCode {
+overflow: visible;
+}
+</style>
+<style type="text/css" data-origin="pandoc">
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+{ counter-reset: source-line 0; }
+pre.numberSource code > span
+{ position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+{ content: counter(source-line);
+position: relative; left: -1em; text-align: right; vertical-align: baseline;
+border: none; display: inline-block;
+-webkit-touch-callout: none; -webkit-user-select: none;
+-khtml-user-select: none; -moz-user-select: none;
+-ms-user-select: none; user-select: none;
+padding: 0 4px; width: 4em;
+color: #aaaaaa;
+}
+pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa; padding-left: 4px; }
+div.sourceCode
+{ }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+code span.al { color: #ff0000; font-weight: bold; } 
+code span.an { color: #60a0b0; font-weight: bold; font-style: italic; } 
+code span.at { color: #7d9029; } 
+code span.bn { color: #40a070; } 
+code span.bu { color: #008000; } 
+code span.cf { color: #007020; font-weight: bold; } 
+code span.ch { color: #4070a0; } 
+code span.cn { color: #880000; } 
+code span.co { color: #60a0b0; font-style: italic; } 
+code span.cv { color: #60a0b0; font-weight: bold; font-style: italic; } 
+code span.do { color: #ba2121; font-style: italic; } 
+code span.dt { color: #902000; } 
+code span.dv { color: #40a070; } 
+code span.er { color: #ff0000; font-weight: bold; } 
+code span.ex { } 
+code span.fl { color: #40a070; } 
+code span.fu { color: #06287e; } 
+code span.im { color: #008000; font-weight: bold; } 
+code span.in { color: #60a0b0; font-weight: bold; font-style: italic; } 
+code span.kw { color: #007020; font-weight: bold; } 
+code span.op { color: #666666; } 
+code span.ot { color: #007020; } 
+code span.pp { color: #bc7a00; } 
+code span.sc { color: #4070a0; } 
+code span.ss { color: #bb6688; } 
+code span.st { color: #4070a0; } 
+code span.va { color: #19177c; } 
+code span.vs { color: #4070a0; } 
+code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } 
+</style>
+<script>
+// apply pandoc div.sourceCode style to pre.sourceCode instead
+(function() {
+  var sheets = document.styleSheets;
+  for (var i = 0; i < sheets.length; i++) {
+    if (sheets[i].ownerNode.dataset["origin"] !== "pandoc") continue;
+    try { var rules = sheets[i].cssRules; } catch (e) { continue; }
+    var j = 0;
+    while (j < rules.length) {
+      var rule = rules[j];
+      // check if there is a div.sourceCode rule
+      if (rule.type !== rule.STYLE_RULE || rule.selectorText !== "div.sourceCode") {
+        j++;
+        continue;
+      }
+      var style = rule.style.cssText;
+      // check if color or background-color is set
+      if (rule.style.color === '' && rule.style.backgroundColor === '') {
+        j++;
+        continue;
+      }
+      // replace div.sourceCode by a pre.sourceCode rule
+      sheets[i].deleteRule(j);
+      sheets[i].insertRule('pre.sourceCode{' + style + '}', j);
+    }
+  }
+})();
+</script>
+
+
+
+
+<style type="text/css">body {
+background-color: #fff;
+margin: 1em auto;
+max-width: 700px;
+overflow: visible;
+padding-left: 2em;
+padding-right: 2em;
+font-family: "Open Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+font-size: 14px;
+line-height: 1.35;
+}
+#TOC {
+clear: both;
+margin: 0 0 10px 10px;
+padding: 4px;
+width: 400px;
+border: 1px solid #CCCCCC;
+border-radius: 5px;
+background-color: #f6f6f6;
+font-size: 13px;
+line-height: 1.3;
+}
+#TOC .toctitle {
+font-weight: bold;
+font-size: 15px;
+margin-left: 5px;
+}
+#TOC ul {
+padding-left: 40px;
+margin-left: -1.5em;
+margin-top: 5px;
+margin-bottom: 5px;
+}
+#TOC ul ul {
+margin-left: -2em;
+}
+#TOC li {
+line-height: 16px;
+}
+table {
+margin: 1em auto;
+border-width: 1px;
+border-color: #DDDDDD;
+border-style: outset;
+border-collapse: collapse;
+}
+table th {
+border-width: 2px;
+padding: 5px;
+border-style: inset;
+}
+table td {
+border-width: 1px;
+border-style: inset;
+line-height: 18px;
+padding: 5px 5px;
+}
+table, table th, table td {
+border-left-style: none;
+border-right-style: none;
+}
+table thead, table tr.even {
+background-color: #f7f7f7;
+}
+p {
+margin: 0.5em 0;
+}
+blockquote {
+background-color: #f6f6f6;
+padding: 0.25em 0.75em;
+}
+hr {
+border-style: solid;
+border: none;
+border-top: 1px solid #777;
+margin: 28px 0;
+}
+dl {
+margin-left: 0;
+}
+dl dd {
+margin-bottom: 13px;
+margin-left: 13px;
+}
+dl dt {
+font-weight: bold;
+}
+ul {
+margin-top: 0;
+}
+ul li {
+list-style: circle outside;
+}
+ul ul {
+margin-bottom: 0;
+}
+pre, code {
+background-color: #f7f7f7;
+border-radius: 3px;
+color: #333;
+white-space: pre-wrap; 
+}
+pre {
+border-radius: 3px;
+margin: 5px 0px 10px 0px;
+padding: 10px;
+}
+pre:not([class]) {
+background-color: #f7f7f7;
+}
+code {
+font-family: Consolas, Monaco, 'Courier New', monospace;
+font-size: 85%;
+}
+p > code, li > code {
+padding: 2px 0px;
+}
+div.figure {
+text-align: center;
+}
+img {
+background-color: #FFFFFF;
+padding: 2px;
+border: 1px solid #DDDDDD;
+border-radius: 3px;
+border: 1px solid #CCCCCC;
+margin: 0 5px;
+}
+h1 {
+margin-top: 0;
+font-size: 35px;
+line-height: 40px;
+}
+h2 {
+border-bottom: 4px solid #f7f7f7;
+padding-top: 10px;
+padding-bottom: 2px;
+font-size: 145%;
+}
+h3 {
+border-bottom: 2px solid #f7f7f7;
+padding-top: 10px;
+font-size: 120%;
+}
+h4 {
+border-bottom: 1px solid #f7f7f7;
+margin-left: 8px;
+font-size: 105%;
+}
+h5, h6 {
+border-bottom: 1px solid #ccc;
+font-size: 105%;
+}
+a {
+color: #0033dd;
+text-decoration: none;
+}
+a:hover {
+color: #6666ff; }
+a:visited {
+color: #800080; }
+a:visited:hover {
+color: #BB00BB; }
+a[href^="http:"] {
+text-decoration: underline; }
+a[href^="https:"] {
+text-decoration: underline; }
+
+code > span.kw { color: #555; font-weight: bold; } 
+code > span.dt { color: #902000; } 
+code > span.dv { color: #40a070; } 
+code > span.bn { color: #d14; } 
+code > span.fl { color: #d14; } 
+code > span.ch { color: #d14; } 
+code > span.st { color: #d14; } 
+code > span.co { color: #888888; font-style: italic; } 
+code > span.ot { color: #007020; } 
+code > span.al { color: #ff0000; font-weight: bold; } 
+code > span.fu { color: #900; font-weight: bold; } 
+code > span.er { color: #a61717; background-color: #e3d2d2; } 
+</style>
+
+
+
+
+</head>
+
+<body>
+
+
+
+
+<h1 class="title toc-ignore">16. Combine Data Sets to Estimate a Shared
+Scale of Effect</h1>
+<h4 class="author">Bill Peterman</h4>
+
+
+<div id="TOC">
+<ul>
+<li><a href="#what-this-vignette-covers" id="toc-what-this-vignette-covers"><span class="toc-section-number">1</span> What this vignette covers</a></li>
+<li><a href="#how-a-joint-fit-works" id="toc-how-a-joint-fit-works"><span class="toc-section-number">2</span>
+How a joint fit works</a></li>
+<li><a href="#simulate-three-surveys-of-one-landscape" id="toc-simulate-three-surveys-of-one-landscape"><span class="toc-section-number">3</span> Simulate three surveys of one
+landscape</a></li>
+<li><a href="#fit-each-survey-alone" id="toc-fit-each-survey-alone"><span class="toc-section-number">4</span>
+Fit each survey alone</a></li>
+<li><a href="#estimate-a-common-scale" id="toc-estimate-a-common-scale"><span class="toc-section-number">5</span> Estimate a common scale</a>
+<ul>
+<li><a href="#is-a-common-scale-supported" id="toc-is-a-common-scale-supported"><span class="toc-section-number">5.1</span> Is a common scale
+supported?</a></li>
+</ul></li>
+<li><a href="#surveys-that-share-sites" id="toc-surveys-that-share-sites"><span class="toc-section-number">6</span> Surveys that share sites</a></li>
+<li><a href="#share-a-landscape-coefficient" id="toc-share-a-landscape-coefficient"><span class="toc-section-number">7</span> Share a landscape
+coefficient</a></li>
+<li><a href="#account-for-sampling-footprints" id="toc-account-for-sampling-footprints"><span class="toc-section-number">8</span> Account for sampling footprints</a>
+<ul>
+<li><a href="#when-the-footprint-size-is-uncertain" id="toc-when-the-footprint-size-is-uncertain"><span class="toc-section-number">8.1</span> When the footprint size is
+uncertain</a></li>
+</ul></li>
+<li><a href="#use-the-component-fits" id="toc-use-the-component-fits"><span class="toc-section-number">9</span> Use the component fits</a></li>
+<li><a href="#find-each-parameter-and-its-units" id="toc-find-each-parameter-and-its-units"><span class="toc-section-number">10</span> Find each parameter and its
+units</a></li>
+<li><a href="#check-these-before-you-report" id="toc-check-these-before-you-report"><span class="toc-section-number">11</span> Check these before you
+report</a></li>
+<li><a href="#quick-reference" id="toc-quick-reference"><span class="toc-section-number">12</span> Quick reference</a>
+<ul>
+<li><a href="#summary-of-key-functions" id="toc-summary-of-key-functions"><span class="toc-section-number">12.1</span> Summary of key functions</a></li>
+<li><a href="#see-also" id="toc-see-also"><span class="toc-section-number">12.2</span> See also</a></li>
+</ul></li>
+</ul>
+</div>
+
+<div id="what-this-vignette-covers" class="section level1" number="1">
+<h1><span class="header-section-number">1</span> What this vignette
+covers</h1>
+<p>Many studies gather more than one kind of data on the same landscape:
+point counts at some sites, detection and nondetection surveys at
+others, acoustic recorders or cameras somewhere else. Each data set can
+estimate the scale of effect on its own, but small or binary data sets
+often estimate it poorly. Analyzed together, they can estimate a shared
+scale more precisely, and they can show whether the scale really differs
+among them.</p>
+<p><code>multiScale_joint()</code> combines data sets that you have
+already fitted with <code>multiScale_optim()</code>. Each data set keeps
+its own response, model class, and coefficients. The joint fit ties
+together only what you choose: the scale of effect of each landscape
+covariate and, if you wish, its regression coefficient. This vignette
+works through one simulated example with three surveys and shows how
+to</p>
+<ol style="list-style-type: decimal">
+<li>estimate one scale of effect from two surveys and read the
+output,</li>
+<li>test whether a common scale is supported,</li>
+<li>allow for surveys that revisit the same sites,</li>
+<li>share a landscape coefficient between surveys,</li>
+<li>account for a survey that measures its response over an area rather
+than at a point, and</li>
+<li>use the fitted model for plots and maps.</li>
+</ol>
+<p>Read <code>vignette(&quot;v01-quickstart&quot;, package = &quot;multiScaleR&quot;)</code>
+first. <code>vignette(&quot;v02-user-guide&quot;, package = &quot;multiScaleR&quot;)</code>
+explains profile likelihood intervals and model selection with AIC, and
+<code>vignette(&quot;v09-estimates-and-intervals&quot;, package = &quot;multiScaleR&quot;)</code>
+explains what each interval includes.</p>
+<blockquote>
+<p><strong>Experimental.</strong> <code>multiScale_joint()</code> and
+<code>footprint_sd()</code> are new. Their arguments and results may
+change in a later release without a deprecation period.</p>
+</blockquote>
+</div>
+<div id="how-a-joint-fit-works" class="section level1" number="2">
+<h1><span class="header-section-number">2</span> How a joint fit
+works</h1>
+<p>For any candidate scale of effect, <code>multiScale_optim()</code>
+smooths the landscape at that scale, refits your model, and records its
+maximized log-likelihood. <code>multiScale_joint()</code> does the same
+refit for every data set and adds the log-likelihoods. It then searches
+for the scales that maximize this sum. The <em>joint log-likelihood</em>
+is therefore the sum of the data sets’ own log-likelihoods, each
+maximized over that data set’s own coefficients.</p>
+<p>Adding log-likelihoods treats the data sets as independent pieces of
+evidence once the landscape covariates are accounted for. Section 6
+shows how to check this when surveys share sites.</p>
+<p>The <code>scales</code> argument sets what the data sets share.</p>
+<table>
+<colgroup>
+<col width="23%" />
+<col width="50%" />
+<col width="25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th align="left"><code>scales =</code></th>
+<th align="left">What the data sets share</th>
+<th align="left">Use it when</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td align="left"><code>&quot;common&quot;</code></td>
+<td align="left">One scale for each landscape covariate</td>
+<td align="left">Every survey measures its response at a point and
+should respond to the landscape over the same distance</td>
+</tr>
+<tr class="even">
+<td align="left"><code>&quot;separate&quot;</code></td>
+<td align="left">Nothing. Each data set has its own scale</td>
+<td align="left">As the reference model. It reproduces the separate
+fits</td>
+</tr>
+<tr class="odd">
+<td align="left"><code>&quot;footprint&quot;</code></td>
+<td align="left">One ecological scale, seen through each survey’s
+sampling footprint</td>
+<td align="left">Some surveys measure the response over an area, such as
+the detection radius of a recorder</td>
+</tr>
+<tr class="even">
+<td align="left"><code>&quot;footprint_scaled&quot;</code></td>
+<td align="left">As <code>&quot;footprint&quot;</code>, with every footprint
+multiplied by an estimated factor <code>kappa</code></td>
+<td align="left">The footprint sizes are uncertain</td>
+</tr>
+</tbody>
+</table>
+<p>Two further arguments extend the model. <code>share</code> names
+landscape covariates whose regression coefficient is also shared, and
+<code>cluster</code> identifies sites that more than one survey
+visited.</p>
+</div>
+<div id="simulate-three-surveys-of-one-landscape" class="section level1" number="3">
+<h1><span class="header-section-number">3</span> Simulate three surveys
+of one landscape</h1>
+<p>The example uses one continuous habitat layer on a landscape 4 km on
+a side. The true <em>ecological scale of effect</em> (the scale at which
+the landscape affects the animals) is a Gaussian kernel with sigma = 150
+m. Three surveys sample this landscape:</p>
+<ul>
+<li><strong>Point counts</strong> at 60 sites record the number of
+individuals, a Poisson count.</li>
+<li><strong>Presence and absence</strong> at 80 sites records whether at
+least one individual is present. Forty of these sites are count sites
+visited a second time.</li>
+<li><strong>Acoustic recorders</strong> at 40 sites count calls detected
+within 300 m. Each recorder therefore summarizes a disk of landscape
+rather than a point.</li>
+</ul>
+<p>Revisited sites also share an unmeasured <em>site effect</em>, a
+local influence on abundance that the habitat raster does not capture.
+That is common in real surveys and matters in Section 6.</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a><span class="co"># A continuous habitat layer: 200 x 200 cells of 20 m</span></span>
+<span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a>rs <span class="ot">&lt;-</span> <span class="fu">sim_rast</span>(<span class="at">dim =</span> <span class="dv">200</span>, <span class="at">resolution =</span> <span class="dv">20</span>, <span class="at">user_seed =</span> <span class="dv">2024</span>)</span>
+<span id="cb1-3"><a href="#cb1-3" tabindex="-1"></a>habitat <span class="ot">&lt;-</span> rs[[<span class="st">&quot;cont1&quot;</span>]]</span>
+<span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a><span class="fu">names</span>(habitat) <span class="ot">&lt;-</span> <span class="st">&quot;habitat&quot;</span></span>
+<span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a><span class="co"># sim_rast() returns no coordinate reference system. A projected CRS makes</span></span>
+<span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a><span class="co"># the map units meters and lets kernel_scale.raster() match buffers later.</span></span>
+<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a><span class="fu">crs</span>(habitat) <span class="ot">&lt;-</span> <span class="st">&quot;EPSG:32617&quot;</span></span>
+<span id="cb1-8"><a href="#cb1-8" tabindex="-1"></a></span>
+<span id="cb1-9"><a href="#cb1-9" tabindex="-1"></a>max_D <span class="ot">&lt;-</span> <span class="dv">800</span>        <span class="co"># buffer radius, in meters, for every survey</span></span>
+<span id="cb1-10"><a href="#cb1-10" tabindex="-1"></a>sigma_true <span class="ot">&lt;-</span> <span class="dv">150</span>   <span class="co"># ecological scale of effect, in meters</span></span>
+<span id="cb1-11"><a href="#cb1-11" tabindex="-1"></a></span>
+<span id="cb1-12"><a href="#cb1-12" tabindex="-1"></a><span class="co"># The recorders detect calls within 300 m. footprint_sd() turns that disk</span></span>
+<span id="cb1-13"><a href="#cb1-13" tabindex="-1"></a><span class="co"># into a standard deviation, and the landscape a recorder sees is smoothed</span></span>
+<span id="cb1-14"><a href="#cb1-14" tabindex="-1"></a><span class="co"># at the larger apparent scale sqrt(sigma^2 + footprint^2).</span></span>
+<span id="cb1-15"><a href="#cb1-15" tabindex="-1"></a>tau_acoustic <span class="ot">&lt;-</span> <span class="fu">footprint_sd</span>(<span class="st">&quot;disk&quot;</span>, <span class="dv">300</span>)</span>
+<span id="cb1-16"><a href="#cb1-16" tabindex="-1"></a>sigma_acoustic <span class="ot">&lt;-</span> <span class="fu">sqrt</span>(sigma_true<span class="sc">^</span><span class="dv">2</span> <span class="sc">+</span> tau_acoustic<span class="sc">^</span><span class="dv">2</span>)</span>
+<span id="cb1-17"><a href="#cb1-17" tabindex="-1"></a><span class="fu">c</span>(<span class="at">footprint =</span> tau_acoustic, <span class="at">apparent =</span> sigma_acoustic)</span>
+<span id="cb1-18"><a href="#cb1-18" tabindex="-1"></a><span class="co">#&gt; footprint  apparent </span></span>
+<span id="cb1-19"><a href="#cb1-19" tabindex="-1"></a><span class="co">#&gt;   150.000   212.132</span></span>
+<span id="cb1-20"><a href="#cb1-20" tabindex="-1"></a></span>
+<span id="cb1-21"><a href="#cb1-21" tabindex="-1"></a><span class="co"># Survey locations at least max_D + 50 m from the raster edge</span></span>
+<span id="cb1-22"><a href="#cb1-22" tabindex="-1"></a>random_points <span class="ot">&lt;-</span> <span class="cf">function</span>(n) {</span>
+<span id="cb1-23"><a href="#cb1-23" tabindex="-1"></a>  xy <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(<span class="at">x =</span> <span class="fu">runif</span>(n, <span class="dv">850</span>, <span class="dv">3150</span>), <span class="at">y =</span> <span class="fu">runif</span>(n, <span class="dv">850</span>, <span class="dv">3150</span>))</span>
+<span id="cb1-24"><a href="#cb1-24" tabindex="-1"></a>  <span class="fu">vect</span>(xy, <span class="at">geom =</span> <span class="fu">c</span>(<span class="st">&quot;x&quot;</span>, <span class="st">&quot;y&quot;</span>), <span class="at">crs =</span> <span class="st">&quot;EPSG:32617&quot;</span>)</span>
+<span id="cb1-25"><a href="#cb1-25" tabindex="-1"></a>}</span>
+<span id="cb1-26"><a href="#cb1-26" tabindex="-1"></a></span>
+<span id="cb1-27"><a href="#cb1-27" tabindex="-1"></a><span class="co"># Habitat smoothed at scale `sigma` around each point, standardized across</span></span>
+<span id="cb1-28"><a href="#cb1-28" tabindex="-1"></a><span class="co"># points. kernel_prep() returns it in kernel_dat when given `sigma`.</span></span>
+<span id="cb1-29"><a href="#cb1-29" tabindex="-1"></a>smoothed_at <span class="ot">&lt;-</span> <span class="cf">function</span>(pts, sigma) {</span>
+<span id="cb1-30"><a href="#cb1-30" tabindex="-1"></a>  <span class="fu">kernel_prep</span>(pts, habitat, <span class="at">max_D =</span> max_D, <span class="at">kernel =</span> <span class="st">&quot;gaussian&quot;</span>, <span class="at">sigma =</span> sigma,</span>
+<span id="cb1-31"><a href="#cb1-31" tabindex="-1"></a>              <span class="at">verbose =</span> <span class="cn">FALSE</span>)<span class="sc">$</span>kernel_dat<span class="sc">$</span>habitat</span>
+<span id="cb1-32"><a href="#cb1-32" tabindex="-1"></a>}</span>
+<span id="cb1-33"><a href="#cb1-33" tabindex="-1"></a></span>
+<span id="cb1-34"><a href="#cb1-34" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">4</span>)</span>
+<span id="cb1-35"><a href="#cb1-35" tabindex="-1"></a>count_pts    <span class="ot">&lt;-</span> <span class="fu">random_points</span>(<span class="dv">60</span>)</span>
+<span id="cb1-36"><a href="#cb1-36" tabindex="-1"></a>presence_pts <span class="ot">&lt;-</span> <span class="fu">rbind</span>(count_pts[<span class="dv">1</span><span class="sc">:</span><span class="dv">40</span>], <span class="fu">random_points</span>(<span class="dv">40</span>))  <span class="co"># 40 revisited sites</span></span>
+<span id="cb1-37"><a href="#cb1-37" tabindex="-1"></a>acoustic_pts <span class="ot">&lt;-</span> <span class="fu">random_points</span>(<span class="dv">40</span>)</span>
+<span id="cb1-38"><a href="#cb1-38" tabindex="-1"></a>count_pts<span class="sc">$</span>site    <span class="ot">&lt;-</span> <span class="fu">paste0</span>(<span class="st">&quot;site&quot;</span>, <span class="dv">1</span><span class="sc">:</span><span class="dv">60</span>)</span>
+<span id="cb1-39"><a href="#cb1-39" tabindex="-1"></a>presence_pts<span class="sc">$</span>site <span class="ot">&lt;-</span> <span class="fu">c</span>(count_pts<span class="sc">$</span>site[<span class="dv">1</span><span class="sc">:</span><span class="dv">40</span>], <span class="fu">paste0</span>(<span class="st">&quot;site&quot;</span>, <span class="dv">61</span><span class="sc">:</span><span class="dv">100</span>))</span>
+<span id="cb1-40"><a href="#cb1-40" tabindex="-1"></a></span>
+<span id="cb1-41"><a href="#cb1-41" tabindex="-1"></a><span class="co"># Unmeasured site effects, shared by both surveys at a revisited site</span></span>
+<span id="cb1-42"><a href="#cb1-42" tabindex="-1"></a>site_effect <span class="ot">&lt;-</span> <span class="fu">setNames</span>(<span class="fu">rnorm</span>(<span class="dv">100</span>, <span class="at">mean =</span> <span class="dv">0</span>, <span class="at">sd =</span> <span class="fl">0.4</span>), <span class="fu">paste0</span>(<span class="st">&quot;site&quot;</span>, <span class="dv">1</span><span class="sc">:</span><span class="dv">100</span>))</span>
+<span id="cb1-43"><a href="#cb1-43" tabindex="-1"></a></span>
+<span id="cb1-44"><a href="#cb1-44" tabindex="-1"></a><span class="co"># Log expected abundance rises by 0.6 per standard deviation of habitat</span></span>
+<span id="cb1-45"><a href="#cb1-45" tabindex="-1"></a>count_pts<span class="sc">$</span>count <span class="ot">&lt;-</span> <span class="fu">rpois</span>(<span class="dv">60</span>, <span class="fu">exp</span>(<span class="fl">0.5</span> <span class="sc">+</span> <span class="fl">0.6</span> <span class="sc">*</span> <span class="fu">smoothed_at</span>(count_pts, sigma_true) <span class="sc">+</span></span>
+<span id="cb1-46"><a href="#cb1-46" tabindex="-1"></a>                                   site_effect[count_pts<span class="sc">$</span>site]))</span>
+<span id="cb1-47"><a href="#cb1-47" tabindex="-1"></a><span class="co"># Present when at least one individual is there</span></span>
+<span id="cb1-48"><a href="#cb1-48" tabindex="-1"></a>presence_pts<span class="sc">$</span>present <span class="ot">&lt;-</span> <span class="fu">as.integer</span>(</span>
+<span id="cb1-49"><a href="#cb1-49" tabindex="-1"></a>  <span class="fu">rpois</span>(<span class="dv">80</span>, <span class="fu">exp</span>(<span class="sc">-</span><span class="fl">0.3</span> <span class="sc">+</span> <span class="fl">0.6</span> <span class="sc">*</span> <span class="fu">smoothed_at</span>(presence_pts, sigma_true) <span class="sc">+</span></span>
+<span id="cb1-50"><a href="#cb1-50" tabindex="-1"></a>                  site_effect[presence_pts<span class="sc">$</span>site])) <span class="sc">&gt;</span> <span class="dv">0</span>)</span>
+<span id="cb1-51"><a href="#cb1-51" tabindex="-1"></a><span class="co"># Calls respond to habitat at the recorders&#39; apparent scale</span></span>
+<span id="cb1-52"><a href="#cb1-52" tabindex="-1"></a>acoustic_pts<span class="sc">$</span>calls <span class="ot">&lt;-</span> <span class="fu">rpois</span>(<span class="dv">40</span>, <span class="fu">exp</span>(<span class="fl">1.5</span> <span class="sc">+</span> <span class="fl">0.6</span> <span class="sc">*</span> <span class="fu">smoothed_at</span>(acoustic_pts, sigma_acoustic)))</span></code></pre></div>
+<p><strong>How the presence data relate to the counts:</strong> if the
+number of individuals at a site is Poisson with mean lambda, the
+probability that at least one is present is 1 - exp(-lambda). The
+complementary log-log (cloglog) link inverts this relation, so
+cloglog(p) = log(lambda). A binomial model with a cloglog link therefore
+estimates the same habitat coefficient, on the same scale, as a Poisson
+model of the counts. Section 7 uses this to share the coefficient.</p>
+</div>
+<div id="fit-each-survey-alone" class="section level1" number="4">
+<h1><span class="header-section-number">4</span> Fit each survey
+alone</h1>
+<p>Prepare kernel inputs for each survey with the same raster, and fit
+each model with <code>multiScale_optim()</code> as in the Quick Start.
+<code>multiScale_joint()</code> matches landscape covariates across data
+sets by name, so the layer must have the same name
+(<code>habitat</code>) in every <code>kernel_prep()</code> call.</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a>prep <span class="ot">&lt;-</span> <span class="cf">function</span>(pts) {</span>
+<span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a>  <span class="fu">kernel_prep</span>(pts, habitat, <span class="at">max_D =</span> max_D, <span class="at">kernel =</span> <span class="st">&quot;gaussian&quot;</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a>}</span>
+<span id="cb2-4"><a href="#cb2-4" tabindex="-1"></a>in_count    <span class="ot">&lt;-</span> <span class="fu">prep</span>(count_pts)</span>
+<span id="cb2-5"><a href="#cb2-5" tabindex="-1"></a>in_presence <span class="ot">&lt;-</span> <span class="fu">prep</span>(presence_pts)</span>
+<span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a>in_acoustic <span class="ot">&lt;-</span> <span class="fu">prep</span>(acoustic_pts)</span>
+<span id="cb2-7"><a href="#cb2-7" tabindex="-1"></a></span>
+<span id="cb2-8"><a href="#cb2-8" tabindex="-1"></a>dat_count    <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(<span class="at">count =</span> count_pts<span class="sc">$</span>count, <span class="at">site =</span> count_pts<span class="sc">$</span>site,</span>
+<span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a>                           in_count<span class="sc">$</span>kernel_dat)</span>
+<span id="cb2-10"><a href="#cb2-10" tabindex="-1"></a>dat_presence <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(<span class="at">present =</span> presence_pts<span class="sc">$</span>present, <span class="at">site =</span> presence_pts<span class="sc">$</span>site,</span>
+<span id="cb2-11"><a href="#cb2-11" tabindex="-1"></a>                           in_presence<span class="sc">$</span>kernel_dat)</span>
+<span id="cb2-12"><a href="#cb2-12" tabindex="-1"></a>dat_acoustic <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(<span class="at">calls =</span> acoustic_pts<span class="sc">$</span>calls, in_acoustic<span class="sc">$</span>kernel_dat)</span>
+<span id="cb2-13"><a href="#cb2-13" tabindex="-1"></a></span>
+<span id="cb2-14"><a href="#cb2-14" tabindex="-1"></a>fit_count <span class="ot">&lt;-</span> <span class="fu">multiScale_optim</span>(</span>
+<span id="cb2-15"><a href="#cb2-15" tabindex="-1"></a>  <span class="fu">glm</span>(count <span class="sc">~</span> habitat, <span class="at">family =</span> poisson, <span class="at">data =</span> dat_count),</span>
+<span id="cb2-16"><a href="#cb2-16" tabindex="-1"></a>  in_count, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb2-17"><a href="#cb2-17" tabindex="-1"></a>fit_presence <span class="ot">&lt;-</span> <span class="fu">multiScale_optim</span>(</span>
+<span id="cb2-18"><a href="#cb2-18" tabindex="-1"></a>  <span class="fu">glm</span>(present <span class="sc">~</span> habitat, <span class="at">family =</span> <span class="fu">binomial</span>(<span class="at">link =</span> <span class="st">&quot;cloglog&quot;</span>), <span class="at">data =</span> dat_presence),</span>
+<span id="cb2-19"><a href="#cb2-19" tabindex="-1"></a>  in_presence, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb2-20"><a href="#cb2-20" tabindex="-1"></a>fit_acoustic <span class="ot">&lt;-</span> <span class="fu">multiScale_optim</span>(</span>
+<span id="cb2-21"><a href="#cb2-21" tabindex="-1"></a>  <span class="fu">glm</span>(calls <span class="sc">~</span> habitat, <span class="at">family =</span> poisson, <span class="at">data =</span> dat_acoustic),</span>
+<span id="cb2-22"><a href="#cb2-22" tabindex="-1"></a>  in_acoustic, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb2-23"><a href="#cb2-23" tabindex="-1"></a></span>
+<span id="cb2-24"><a href="#cb2-24" tabindex="-1"></a><span class="co"># Sigma and its standard error from each survey, in meters</span></span>
+<span id="cb2-25"><a href="#cb2-25" tabindex="-1"></a>alone <span class="ot">&lt;-</span> <span class="fu">list</span>(<span class="at">counts =</span> fit_count, <span class="at">presence =</span> fit_presence, <span class="at">acoustic =</span> fit_acoustic)</span>
+<span id="cb2-26"><a href="#cb2-26" tabindex="-1"></a><span class="fu">data.frame</span>(<span class="at">sigma =</span> <span class="fu">sapply</span>(alone, <span class="cf">function</span>(f) f<span class="sc">$</span>scale_est<span class="sc">$</span>Mean),</span>
+<span id="cb2-27"><a href="#cb2-27" tabindex="-1"></a>           <span class="at">SE    =</span> <span class="fu">sapply</span>(alone, <span class="cf">function</span>(f) f<span class="sc">$</span>scale_est<span class="sc">$</span>SE),</span>
+<span id="cb2-28"><a href="#cb2-28" tabindex="-1"></a>           <span class="at">n     =</span> <span class="fu">sapply</span>(alone, <span class="cf">function</span>(f) <span class="fu">nobs</span>(f<span class="sc">$</span>opt_mod)))</span>
+<span id="cb2-29"><a href="#cb2-29" tabindex="-1"></a><span class="co">#&gt;             sigma       SE  n</span></span>
+<span id="cb2-30"><a href="#cb2-30" tabindex="-1"></a><span class="co">#&gt; counts   127.6482 25.16422 60</span></span>
+<span id="cb2-31"><a href="#cb2-31" tabindex="-1"></a><span class="co">#&gt; presence 129.2584 34.45059 80</span></span>
+<span id="cb2-32"><a href="#cb2-32" tabindex="-1"></a><span class="co">#&gt; acoustic 232.8056 26.28097 40</span></span></code></pre></div>
+<p><strong>How to read the output:</strong> each row is one survey
+analyzed alone. The point counts and the presence data both estimate
+sigma near 128 m, below the true 150 m but well within two standard
+errors of it. The presence data are binary and carry less information
+per site, so their standard error is larger despite more sites. The
+acoustic estimate is much larger, about 233 m. That is not a different
+ecological scale: each recorder averages the landscape over its 300 m
+detection radius, which inflates the scale it appears to respond to
+(Section 8). The first two surveys measure their response at a point, so
+Sections 5 to 7 combine them, and Section 8 adds the recorders.</p>
+</div>
+<div id="estimate-a-common-scale" class="section level1" number="5">
+<h1><span class="header-section-number">5</span> Estimate a common
+scale</h1>
+<p>Pass the separate fits as a named list. The names identify the data
+sets in the output.</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a>common <span class="ot">&lt;-</span> <span class="fu">multiScale_joint</span>(<span class="fu">list</span>(<span class="at">counts =</span> fit_count, <span class="at">presence =</span> fit_presence),</span>
+<span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a>                           <span class="at">scales =</span> <span class="st">&quot;common&quot;</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb3-3"><a href="#cb3-3" tabindex="-1"></a>common</span>
+<span id="cb3-4"><a href="#cb3-4" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb3-5"><a href="#cb3-5" tabindex="-1"></a><span class="co">#&gt; Joint scale-of-effect fit (experimental)</span></span>
+<span id="cb3-6"><a href="#cb3-6" tabindex="-1"></a><span class="co">#&gt; Data sets: counts (glm, n = 60); presence (glm, n = 80)</span></span>
+<span id="cb3-7"><a href="#cb3-7" tabindex="-1"></a><span class="co">#&gt; Kernel: gaussian</span></span>
+<span id="cb3-8"><a href="#cb3-8" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb3-9"><a href="#cb3-9" tabindex="-1"></a><span class="co">#&gt; Scale structure</span></span>
+<span id="cb3-10"><a href="#cb3-10" tabindex="-1"></a><span class="co">#&gt;  covariate structure        data_sets shared_coefficient</span></span>
+<span id="cb3-11"><a href="#cb3-11" tabindex="-1"></a><span class="co">#&gt;    habitat    common counts, presence              FALSE</span></span>
+<span id="cb3-12"><a href="#cb3-12" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb3-13"><a href="#cb3-13" tabindex="-1"></a><span class="co">#&gt; Joint parameters (scales in map units)</span></span>
+<span id="cb3-14"><a href="#cb3-14" tabindex="-1"></a><span class="co">#&gt;      parameter estimate    SE 95% lower (profile) 95% upper (profile)</span></span>
+<span id="cb3-15"><a href="#cb3-15" tabindex="-1"></a><span class="co">#&gt;  sigma:habitat    128.2 20.34               91.72               175.2</span></span>
+<span id="cb3-16"><a href="#cb3-16" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb3-17"><a href="#cb3-17" tabindex="-1"></a><span class="co">#&gt; Apparent scale in each data set</span></span>
+<span id="cb3-18"><a href="#cb3-18" tabindex="-1"></a><span class="co">#&gt;  data_set covariate sigma    SE 95% lower (profile) 95% upper (profile)</span></span>
+<span id="cb3-19"><a href="#cb3-19" tabindex="-1"></a><span class="co">#&gt;    counts   habitat 128.2 20.34               91.72               175.2</span></span>
+<span id="cb3-20"><a href="#cb3-20" tabindex="-1"></a><span class="co">#&gt;  presence   habitat 128.2 20.34               91.72               175.2</span></span>
+<span id="cb3-21"><a href="#cb3-21" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb3-22"><a href="#cb3-22" tabindex="-1"></a><span class="co">#&gt; logLik = -149.374 (df = 5), AIC = 308.748, n = 140</span></span>
+<span id="cb3-23"><a href="#cb3-23" tabindex="-1"></a><span class="co">#&gt; Against separate scales: LR chi-square = 0.001428, df = 1, p = 0.97</span></span>
+<span id="cb3-24"><a href="#cb3-24" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb3-25"><a href="#cb3-25" tabindex="-1"></a><span class="co">#&gt; Note: Standard errors assume the data sets are independent given the covariates.</span></span></code></pre></div>
+<p><strong>How to read the output:</strong></p>
+<ul>
+<li><strong>Data sets</strong> lists each survey, its model class, and
+its number of observations.</li>
+<li><strong>Scale structure</strong> shows how each landscape covariate
+is tied across data sets. Here <code>habitat</code> has one common scale
+used by both surveys.</li>
+<li><strong>Joint parameters</strong> are the estimated parameters.
+<code>sigma:habitat</code> is the common scale of effect in map units
+(meters here), with its standard error and 95% profile-likelihood
+limits. A <em>profile-likelihood interval</em> is the range of sigma
+around the estimate whose joint log-likelihood stays within the
+chi-square cutoff of the maximum (1.92 units for 95% limits), so it can
+be asymmetric, as scale intervals usually are. If the likelihood comes
+back within the cutoff farther out, the <code>disconnected</code> column
+of <code>$parameters</code> flags that second supported region.</li>
+<li><strong>Apparent scale in each data set</strong> gives the scale
+each survey sees. With a common scale, every survey sees the same
+value.</li>
+<li><strong>logLik, df, AIC, n</strong> describe the whole joint model.
+<code>df</code> counts every estimated parameter: two native
+coefficients per survey (intercept and habitat slope) plus the shared
+scale, so 5.</li>
+<li><strong>Against separate scales</strong> is the likelihood-ratio
+test of this model against one scale per survey (Section 5.1).</li>
+<li>The closing <strong>note</strong> repeats the assumption behind the
+standard errors.</li>
+</ul>
+<p>The joint estimate, 128 m, has a standard error of 20 m, smaller than
+either survey achieved alone. Pooling the surveys adds information about
+the one quantity they share.</p>
+<p>To express sigma as a distance, use <code>kernel_dist()</code> on a
+component fit (Section 9 describes the components):</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="fu">kernel_dist</span>(common<span class="sc">$</span>fits<span class="sc">$</span>counts)   <span class="co"># radius holding 90% of the kernel weight</span></span>
+<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a><span class="co">#&gt;           Mean   2.5% 97.5%</span></span>
+<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a><span class="co">#&gt; habitat 275.14 187.78 362.5</span></span></code></pre></div>
+<p>A Gaussian kernel with this sigma places 90% of its weight within
+about 275 m of a survey point.</p>
+<div id="is-a-common-scale-supported" class="section level2" number="5.1">
+<h2><span class="header-section-number">5.1</span> Is a common scale
+supported?</h2>
+<p>Fit the separate-scales model and compare the two. With
+<code>scales = &quot;separate&quot;</code> the joint fit reproduces the separate
+fits, so it is the natural reference.</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a>separate <span class="ot">&lt;-</span> <span class="fu">multiScale_joint</span>(<span class="fu">list</span>(<span class="at">counts =</span> fit_count, <span class="at">presence =</span> fit_presence),</span>
+<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>                             <span class="at">scales =</span> <span class="st">&quot;separate&quot;</span>, <span class="at">profile =</span> <span class="cn">FALSE</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a><span class="fu">anova</span>(common, separate)</span>
+<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a><span class="co">#&gt; Likelihood-ratio tests between joint fits (valid only for nested structures)</span></span>
+<span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb5-6"><a href="#cb5-6" tabindex="-1"></a><span class="co">#&gt;                  df  logLik    AIC        LR df_difference p_value</span></span>
+<span id="cb5-7"><a href="#cb5-7" tabindex="-1"></a><span class="co">#&gt; habitat=common    5 -149.37 308.75                                </span></span>
+<span id="cb5-8"><a href="#cb5-8" tabindex="-1"></a><span class="co">#&gt; habitat=separate  6 -149.37 310.75 0.0014279             1 0.96986</span></span>
+<span id="cb5-9"><a href="#cb5-9" tabindex="-1"></a><span class="fu">AIC</span>(common, separate)</span>
+<span id="cb5-10"><a href="#cb5-10" tabindex="-1"></a><span class="co">#&gt;          df      AIC</span></span>
+<span id="cb5-11"><a href="#cb5-11" tabindex="-1"></a><span class="co">#&gt; common    5 308.7479</span></span>
+<span id="cb5-12"><a href="#cb5-12" tabindex="-1"></a><span class="co">#&gt; separate  6 310.7465</span></span></code></pre></div>
+<p><strong>How to read the output:</strong> <code>anova()</code> reports
+the likelihood-ratio statistic <code>LR</code>, the number of extra
+parameters in the larger model (<code>df_difference</code>), and the
+p-value. A small p-value is evidence that the scales differ. Here the
+two log-likelihoods are almost equal, and the common scale has one fewer
+parameter, so it has the lower AIC. Models within 2 AIC units of the
+best have comparable support, and among such models the simpler one is
+usually preferred.</p>
+<p>Keep in mind that this test has little power with two or three data
+sets. A nonsignificant result means the data do not show a difference,
+not that the scales are equal. When the surveys could plausibly respond
+at different scales, report both fits or the comparison, not the common
+scale alone.</p>
+</div>
+</div>
+<div id="surveys-that-share-sites" class="section level1" number="6">
+<h1><span class="header-section-number">6</span> Surveys that share
+sites</h1>
+<p>Forty sites appear in both surveys, and the simulation gave them
+shared site effects. Shared effects make the two surveys agree more at
+those sites than independent data would, so standard errors that assume
+independence are too small. Supply <code>cluster</code> to measure the
+dependence. It names a column present in every model’s data (here
+<code>site</code>), or it is a named list with one vector of identifiers
+per data set.</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a>common_sites <span class="ot">&lt;-</span> <span class="fu">multiScale_joint</span>(<span class="fu">list</span>(<span class="at">counts =</span> fit_count, <span class="at">presence =</span> fit_presence),</span>
+<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a>                                 <span class="at">scales =</span> <span class="st">&quot;common&quot;</span>, <span class="at">cluster =</span> <span class="st">&quot;site&quot;</span>,</span>
+<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a>                                 <span class="at">profile =</span> <span class="cn">FALSE</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a>common_sites<span class="sc">$</span>residual_correlation</span>
+<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a><span class="co">#&gt;   data_set_1 data_set_2 shared_clusters  spearman</span></span>
+<span id="cb6-6"><a href="#cb6-6" tabindex="-1"></a><span class="co">#&gt; 1     counts   presence              40 0.3846154</span></span></code></pre></div>
+<p><strong>How to read the output:</strong> <code>shared_clusters</code>
+is the number of sites both surveys visited, and <code>spearman</code>
+is the rank correlation of the two surveys’ mean standardized residuals
+at those sites. Values near 0 support the independence assumption. A
+clearly positive value, here 0.38 over 40 sites, means the surveys share
+unexplained site effects. Then use the <em>jackknife</em>, which deletes
+one group of sites at a time, refits the joint model, and measures how
+much the estimate moves. Because deleting a site removes it from every
+survey at once, the jackknife allows for dependence between surveys at a
+site.</p>
+<div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a>common_jack <span class="ot">&lt;-</span> <span class="fu">multiScale_joint</span>(<span class="fu">list</span>(<span class="at">counts =</span> fit_count, <span class="at">presence =</span> fit_presence),</span>
+<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a>                                <span class="at">scales =</span> <span class="st">&quot;common&quot;</span>, <span class="at">cluster =</span> <span class="st">&quot;site&quot;</span>,</span>
+<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a>                                <span class="at">uncertainty =</span> <span class="st">&quot;jackknife&quot;</span>, <span class="at">groups =</span> <span class="dv">10</span>, <span class="at">seed =</span> <span class="dv">1</span>,</span>
+<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a>                                <span class="at">profile =</span> <span class="cn">FALSE</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a><span class="fu">rbind</span>(<span class="at">hessian   =</span> common_sites<span class="sc">$</span>parameters[, <span class="fu">c</span>(<span class="st">&quot;estimate&quot;</span>, <span class="st">&quot;SE&quot;</span>, <span class="st">&quot;wald_lower&quot;</span>, <span class="st">&quot;wald_upper&quot;</span>)],</span>
+<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a>      <span class="at">jackknife =</span> common_jack<span class="sc">$</span>parameters[, <span class="fu">c</span>(<span class="st">&quot;estimate&quot;</span>, <span class="st">&quot;SE&quot;</span>, <span class="st">&quot;wald_lower&quot;</span>, <span class="st">&quot;wald_upper&quot;</span>)])</span>
+<span id="cb7-7"><a href="#cb7-7" tabindex="-1"></a><span class="co">#&gt;           estimate       SE wald_lower wald_upper</span></span>
+<span id="cb7-8"><a href="#cb7-8" tabindex="-1"></a><span class="co">#&gt; hessian   128.2134 20.33685   93.95466   174.9640</span></span>
+<span id="cb7-9"><a href="#cb7-9" tabindex="-1"></a><span class="co">#&gt; jackknife 128.2134 17.18574   94.67752   173.6282</span></span></code></pre></div>
+<p><strong>How to read the output:</strong> both rows share the same
+estimate and differ only in the standard error. The Hessian standard
+error assumes the surveys are independent, and the jackknife standard
+error does not. Here the jackknife gives 17 m against 20 m from the
+Hessian, so in this example the shared site effects do not noticeably
+widen the interval for the scale. A jackknife from 10 groups is itself
+an estimate with 9 degrees of freedom, and its Wald interval uses a t
+distribution with those degrees of freedom. <code>groups</code> sets how
+many groups of sites are deleted in turn, and 10 to 20 groups is a
+practical range. When the residual correlation is clearly positive,
+report the jackknife interval, because it does not rely on independence.
+Profile-likelihood limits come from the likelihood itself and assume
+independence.</p>
+</div>
+<div id="share-a-landscape-coefficient" class="section level1" number="7">
+<h1><span class="header-section-number">7</span> Share a landscape
+coefficient</h1>
+<p>The counts and the presence data arise from the same abundance, so
+they should share the habitat coefficient as well as the scale. The
+cloglog link of the presence model puts its coefficient on the
+log-abundance scale of the count model (Section 3). Name the covariate
+in <code>share</code>:</p>
+<div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a>shared <span class="ot">&lt;-</span> <span class="fu">multiScale_joint</span>(<span class="fu">list</span>(<span class="at">counts =</span> fit_count, <span class="at">presence =</span> fit_presence),</span>
+<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a>                           <span class="at">scales =</span> <span class="st">&quot;common&quot;</span>, <span class="at">share =</span> <span class="st">&quot;habitat&quot;</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a>shared<span class="sc">$</span>parameters[, <span class="fu">c</span>(<span class="st">&quot;parameter&quot;</span>, <span class="st">&quot;estimate&quot;</span>, <span class="st">&quot;SE&quot;</span>, <span class="st">&quot;profile_lower&quot;</span>, <span class="st">&quot;profile_upper&quot;</span>)]</span>
+<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a><span class="co">#&gt;       parameter    estimate          SE profile_lower profile_upper</span></span>
+<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a><span class="co">#&gt; 1 sigma:habitat 128.2550323 20.93850289    90.9259668   176.8487972</span></span>
+<span id="cb8-6"><a href="#cb8-6" tabindex="-1"></a><span class="co">#&gt; 2  beta:habitat   0.5488422  0.07665923     0.3979202     0.6987813</span></span>
+<span id="cb8-7"><a href="#cb8-7" tabindex="-1"></a><span class="fu">AIC</span>(common, shared)</span>
+<span id="cb8-8"><a href="#cb8-8" tabindex="-1"></a><span class="co">#&gt;        df      AIC</span></span>
+<span id="cb8-9"><a href="#cb8-9" tabindex="-1"></a><span class="co">#&gt; common  5 308.7479</span></span>
+<span id="cb8-10"><a href="#cb8-10" tabindex="-1"></a><span class="co">#&gt; shared  4 307.7431</span></span></code></pre></div>
+<p><strong>How to read the output:</strong> <code>beta:habitat</code> is
+the shared coefficient, on the link scale, for one standard deviation of
+smoothed habitat. For a log or cloglog link, <code>exp(beta)</code> is
+the multiplicative change in expected abundance: <code>exp(0.55)</code>
+= 1.73, so each standard deviation of habitat multiplies expected
+abundance by about that factor (the true value is exp(0.6) = 1.82). Each
+survey keeps its own intercept. The shared model has one fewer parameter
+than the common-scale model, and a lower AIC means the data support a
+single habitat effect.</p>
+<p>To give the coefficient one meaning in every survey, the covariate is
+standardized with a center and spread pooled across the surveys at the
+ecological scale. Sharing requires comparable links: all the same link,
+or a mix of log and cloglog. A logit presence model and a log count
+model describe different quantities, and <code>multiScale_joint()</code>
+refuses to share their coefficient. Shared coefficients currently also
+require models that are refitted with <code>update()</code>, such as
+<code>glm</code>, <code>MASS::glm.nb</code>, lme4, glmmTMB, and mgcv
+models.</p>
+</div>
+<div id="account-for-sampling-footprints" class="section level1" number="8">
+<h1><span class="header-section-number">8</span> Account for sampling
+footprints</h1>
+<p>The recorders summarize the landscape within 300 m of each recorder.
+A response measured over an area responds to the landscape smoothed
+twice: once by the animals, at the ecological scale sigma, and once by
+the survey, over its <em>sampling footprint</em>. For a Gaussian kernel
+the two combine in variance, so the scale a survey appears to respond to
+is</p>
+<p>apparent scale = sqrt(sigma^2 + tau^2),</p>
+<p>where tau is the per-axis standard deviation of the footprint.
+Surveys with larger footprints therefore show larger scales even when
+the animals respond at the same scale. Forcing one common scale on all
+three surveys mixes the two and pulls the estimate upward:</p>
+<div class="sourceCode" id="cb9"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a>three <span class="ot">&lt;-</span> <span class="fu">list</span>(<span class="at">counts =</span> fit_count, <span class="at">presence =</span> fit_presence, <span class="at">acoustic =</span> fit_acoustic)</span>
+<span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a>common3 <span class="ot">&lt;-</span> <span class="fu">multiScale_joint</span>(three, <span class="at">scales =</span> <span class="st">&quot;common&quot;</span>, <span class="at">profile =</span> <span class="cn">FALSE</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb9-3"><a href="#cb9-3" tabindex="-1"></a><span class="fu">coef</span>(common3)    <span class="co"># one scale for all three surveys, in meters</span></span>
+<span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a><span class="co">#&gt; sigma:habitat </span></span>
+<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a><span class="co">#&gt;      189.0469</span></span></code></pre></div>
+<p><code>footprint_sd()</code> converts a sampling geometry to tau, in
+map units:</p>
+<table>
+<colgroup>
+<col width="47%" />
+<col width="28%" />
+<col width="23%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th align="left">Geometry</th>
+<th align="left">Call</th>
+<th align="left">tau</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td align="left">Point</td>
+<td align="left"><code>footprint_sd(&quot;point&quot;)</code></td>
+<td align="left">0</td>
+</tr>
+<tr class="even">
+<td align="left">Disk of radius r (fixed-radius count, recorder)</td>
+<td align="left"><code>footprint_sd(&quot;disk&quot;, r)</code></td>
+<td align="left">r / 2</td>
+</tr>
+<tr class="odd">
+<td align="left">Square of side L (plot, grid cell)</td>
+<td align="left"><code>footprint_sd(&quot;square&quot;, L)</code></td>
+<td align="left">L / sqrt(12)</td>
+</tr>
+<tr class="even">
+<td align="left">Rectangle L by W (strip transect)</td>
+<td align="left"><code>footprint_sd(&quot;rectangle&quot;, L, W)</code></td>
+<td align="left">sqrt((L^2 + W^2) / 24)</td>
+</tr>
+<tr class="odd">
+<td align="left">Half-normal detection with scale s (distance
+sampling)</td>
+<td align="left"><code>footprint_sd(&quot;halfnormal&quot;, s)</code></td>
+<td align="left">s</td>
+</tr>
+</tbody>
+</table>
+<p>Give one footprint per data set, using 0 for point surveys, and fit
+<code>scales = &quot;footprint&quot;</code>:</p>
+<div class="sourceCode" id="cb10"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a>tau <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="at">counts =</span> <span class="dv">0</span>, <span class="at">presence =</span> <span class="dv">0</span>, <span class="at">acoustic =</span> <span class="fu">footprint_sd</span>(<span class="st">&quot;disk&quot;</span>, <span class="dv">300</span>))</span>
+<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a>footprint3 <span class="ot">&lt;-</span> <span class="fu">multiScale_joint</span>(three, <span class="at">scales =</span> <span class="st">&quot;footprint&quot;</span>, <span class="at">footprint =</span> tau,</span>
+<span id="cb10-3"><a href="#cb10-3" tabindex="-1"></a>                               <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb10-4"><a href="#cb10-4" tabindex="-1"></a>footprint3<span class="sc">$</span>parameters[, <span class="fu">c</span>(<span class="st">&quot;parameter&quot;</span>, <span class="st">&quot;estimate&quot;</span>, <span class="st">&quot;SE&quot;</span>, <span class="st">&quot;profile_lower&quot;</span>, <span class="st">&quot;profile_upper&quot;</span>)]</span>
+<span id="cb10-5"><a href="#cb10-5" tabindex="-1"></a><span class="co">#&gt;       parameter estimate       SE profile_lower profile_upper</span></span>
+<span id="cb10-6"><a href="#cb10-6" tabindex="-1"></a><span class="co">#&gt; 1 sigma:habitat  141.825 19.94838      105.6255      185.5215</span></span>
+<span id="cb10-7"><a href="#cb10-7" tabindex="-1"></a>footprint3<span class="sc">$</span>scales[, <span class="fu">c</span>(<span class="st">&quot;data_set&quot;</span>, <span class="st">&quot;sigma&quot;</span>, <span class="st">&quot;footprint&quot;</span>, <span class="st">&quot;profile_lower&quot;</span>, <span class="st">&quot;profile_upper&quot;</span>)]</span>
+<span id="cb10-8"><a href="#cb10-8" tabindex="-1"></a><span class="co">#&gt;   data_set    sigma footprint profile_lower profile_upper</span></span>
+<span id="cb10-9"><a href="#cb10-9" tabindex="-1"></a><span class="co">#&gt; 1   counts 141.8250         0      105.6255      185.5215</span></span>
+<span id="cb10-10"><a href="#cb10-10" tabindex="-1"></a><span class="co">#&gt; 2 presence 141.8250         0      105.6255      185.5215</span></span>
+<span id="cb10-11"><a href="#cb10-11" tabindex="-1"></a><span class="co">#&gt; 3 acoustic 206.4324       150      183.4577      238.5754</span></span></code></pre></div>
+<p><strong>How to read the output:</strong> <code>parameters</code> now
+reports the ecological scale, 142 m, whose interval covers the true 150
+m. <code>scales</code> reports what each survey sees. The point surveys
+see the ecological scale, and the recorders see sqrt(142^2 + 150^2) =
+206 m. The interval for each apparent scale follows from the interval
+for the ecological scale.</p>
+<p>Compare the structures with AIC:</p>
+<div class="sourceCode" id="cb11"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb11-1"><a href="#cb11-1" tabindex="-1"></a>separate3 <span class="ot">&lt;-</span> <span class="fu">multiScale_joint</span>(three, <span class="at">scales =</span> <span class="st">&quot;separate&quot;</span>, <span class="at">profile =</span> <span class="cn">FALSE</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb11-2"><a href="#cb11-2" tabindex="-1"></a><span class="fu">AIC</span>(common3, footprint3, separate3)</span>
+<span id="cb11-3"><a href="#cb11-3" tabindex="-1"></a><span class="co">#&gt;            df      AIC</span></span>
+<span id="cb11-4"><a href="#cb11-4" tabindex="-1"></a><span class="co">#&gt; common3     7 482.1627</span></span>
+<span id="cb11-5"><a href="#cb11-5" tabindex="-1"></a><span class="co">#&gt; footprint3  7 474.7958</span></span>
+<span id="cb11-6"><a href="#cb11-6" tabindex="-1"></a><span class="co">#&gt; separate3   9 477.3091</span></span></code></pre></div>
+<p><strong>How to read the output:</strong> the footprint model has as
+many parameters as the common model, because the footprints are known,
+but a much higher likelihood, so its AIC is lower by 7.4 units. It also
+beats separate scales, which spend two extra parameters to describe what
+the footprint explains.</p>
+<div id="when-the-footprint-size-is-uncertain" class="section level2" number="8.1">
+<h2><span class="header-section-number">8.1</span> When the footprint
+size is uncertain</h2>
+<p>A recorder’s detection radius is rarely known exactly. With
+<code>scales = &quot;footprint_scaled&quot;</code>, every footprint is multiplied
+by an estimated factor <code>kappa</code>. A <code>kappa</code> of 1 is
+the stated footprint, and a <code>kappa</code> of 0 is the common
+scale.</p>
+<div class="sourceCode" id="cb12"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" tabindex="-1"></a>scaled3 <span class="ot">&lt;-</span> <span class="fu">multiScale_joint</span>(three, <span class="at">scales =</span> <span class="st">&quot;footprint_scaled&quot;</span>, <span class="at">footprint =</span> tau,</span>
+<span id="cb12-2"><a href="#cb12-2" tabindex="-1"></a>                            <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb12-3"><a href="#cb12-3" tabindex="-1"></a>scaled3<span class="sc">$</span>parameters[, <span class="fu">c</span>(<span class="st">&quot;parameter&quot;</span>, <span class="st">&quot;estimate&quot;</span>, <span class="st">&quot;profile_lower&quot;</span>, <span class="st">&quot;profile_upper&quot;</span>,</span>
+<span id="cb12-4"><a href="#cb12-4" tabindex="-1"></a>                       <span class="st">&quot;disconnected&quot;</span>)]</span>
+<span id="cb12-5"><a href="#cb12-5" tabindex="-1"></a><span class="co">#&gt;       parameter   estimate profile_lower profile_upper disconnected</span></span>
+<span id="cb12-6"><a href="#cb12-6" tabindex="-1"></a><span class="co">#&gt; 1 sigma:habitat 128.213409    91.7218930    175.202289        FALSE</span></span>
+<span id="cb12-7"><a href="#cb12-7" tabindex="-1"></a><span class="co">#&gt; 2 kappa:habitat   1.295458     0.7772327      1.745699        FALSE</span></span>
+<span id="cb12-8"><a href="#cb12-8" tabindex="-1"></a><span class="fu">anova</span>(common3, scaled3)    <span class="co"># tests kappa = 0, the common scale</span></span>
+<span id="cb12-9"><a href="#cb12-9" tabindex="-1"></a><span class="co">#&gt; Likelihood-ratio tests between joint fits (valid only for nested structures)</span></span>
+<span id="cb12-10"><a href="#cb12-10" tabindex="-1"></a><span class="co">#&gt; A test of a common scale against footprint_scaled tests kappa = 0, on the boundary of the parameter space;</span></span>
+<span id="cb12-11"><a href="#cb12-11" tabindex="-1"></a><span class="co">#&gt; its p-value uses the matching chi-square mixture (half the chi-square p-value for one kappa).</span></span>
+<span id="cb12-12"><a href="#cb12-12" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb12-13"><a href="#cb12-13" tabindex="-1"></a><span class="co">#&gt;                          df  logLik    AIC     LR df_difference   p_value</span></span>
+<span id="cb12-14"><a href="#cb12-14" tabindex="-1"></a><span class="co">#&gt; habitat=common            7 -234.08 482.16                               </span></span>
+<span id="cb12-15"><a href="#cb12-15" tabindex="-1"></a><span class="co">#&gt; habitat=footprint_scaled  8 -229.66 475.31 8.8522             1 0.0014637</span></span></code></pre></div>
+<p><strong>How to read the output:</strong> the <code>kappa</code>
+interval says which footprint sizes the data support. Here
+<code>kappa</code> is 1.3, with a profile interval from 0.78 to 1.75.
+The interval covers 1, so the data are consistent with the stated 300 m
+detection radius, and it excludes 0, so the recorders do see a wider
+landscape than the point surveys. <code>disconnected</code> is
+<code>FALSE</code>, so the likelihood at <code>kappa = 0</code> also
+lies outside the cutoff rather than forming a second supported region.
+<code>anova()</code> makes the second point a formal test. A common
+scale is the footprint model with <code>kappa = 0</code>, and because
+<code>kappa</code> cannot be negative, that value lies on the boundary
+of the parameter space. <code>anova()</code> therefore reports half the
+usual chi-square p-value, and its heading says so.</p>
+<p>Notice that sigma is now 128 m, the value the two point surveys gave
+in Section 5, and that the recorders’ apparent scale, sqrt(128^2 + (1.3
+x 150)^2) = 233 m, is the recorders’ own estimate from Section 4. With
+only one survey that has a footprint, <code>kappa</code> can match that
+survey’s apparent scale exactly. The ecological scale then rests on the
+point surveys alone, and the recorders inform only <code>kappa</code>.
+Fixing <code>kappa</code> at 1, as the footprint model does, is what
+lets the recorders sharpen the estimate of sigma. Use
+<code>&quot;footprint_scaled&quot;</code> to check the stated footprint, and the
+footprint model for the main estimate when that check supports it. With
+two or more surveys whose footprints differ in size, the data inform
+both sigma and <code>kappa</code>.</p>
+<p>The footprint relation is exact for a Gaussian footprint when the
+covariate enters the linear predictor linearly. For a disk or square
+footprint it matches the second moment of the footprint, and on a log or
+logit link it is a first-order approximation that holds while the
+landscape effect varies little within one footprint. Footprint
+structures require the Gaussian kernel.</p>
+</div>
+</div>
+<div id="use-the-component-fits" class="section level1" number="9">
+<h1><span class="header-section-number">9</span> Use the component
+fits</h1>
+<p>Every joint fit stores one <code>multiScaleR</code> fit per data set
+in <code>$fits</code>, at the jointly estimated scales and with standard
+errors from the joint fit. Use these components with the tools you
+already know.</p>
+<div class="sourceCode" id="cb13"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb13-1"><a href="#cb13-1" tabindex="-1"></a>counts_joint <span class="ot">&lt;-</span> footprint3<span class="sc">$</span>fits<span class="sc">$</span>counts</span>
+<span id="cb13-2"><a href="#cb13-2" tabindex="-1"></a>counts_joint<span class="sc">$</span>scale_est              <span class="co"># the ecological scale and its joint SE</span></span>
+<span id="cb13-3"><a href="#cb13-3" tabindex="-1"></a><span class="co">#&gt;            Mean       SE</span></span>
+<span id="cb13-4"><a href="#cb13-4" tabindex="-1"></a><span class="co">#&gt; habitat 141.825 19.94838</span></span>
+<span id="cb13-5"><a href="#cb13-5" tabindex="-1"></a><span class="fu">plot_marginal_effects</span>(counts_joint) <span class="co"># expected count across smoothed habitat</span></span></code></pre></div>
+<p><img role="img" src="data:image/png;base64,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" /><!-- --></p>
+<p><strong>How to read the plot:</strong> the curve is the expected
+point count across the observed range of smoothed habitat, with a
+confidence band, for the count model at the jointly estimated scale. The
+horizontal axis shows the kernel-smoothed habitat value on the raster’s
+own scale, not the standardized value the model uses.</p>
+<p>To map predictions, smooth the raster at the component’s scale and
+predict:</p>
+<div class="sourceCode" id="cb14"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb14-1"><a href="#cb14-1" tabindex="-1"></a>habitat_smooth <span class="ot">&lt;-</span> <span class="fu">kernel_scale.raster</span>(habitat, <span class="at">multiScaleR =</span> counts_joint,</span>
+<span id="cb14-2"><a href="#cb14-2" tabindex="-1"></a>                                      <span class="at">scale_center =</span> <span class="cn">TRUE</span>, <span class="at">match_buffer =</span> <span class="cn">TRUE</span>,</span>
+<span id="cb14-3"><a href="#cb14-3" tabindex="-1"></a>                                      <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb14-4"><a href="#cb14-4" tabindex="-1"></a>count_map <span class="ot">&lt;-</span> <span class="fu">predict</span>(counts_joint, <span class="at">newdata =</span> habitat_smooth, <span class="at">type =</span> <span class="st">&quot;response&quot;</span>)</span>
+<span id="cb14-5"><a href="#cb14-5" tabindex="-1"></a><span class="fu">plot</span>(count_map, <span class="at">main =</span> <span class="st">&quot;Expected point count&quot;</span>)</span></code></pre></div>
+<p><img role="img" src="data:image/png;base64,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" /><!-- --></p>
+<p><strong>How to read the map:</strong> each cell shows the expected
+count for a point count centered there, with habitat smoothed at the
+ecological scale estimated from all three surveys.
+<code>match_buffer = TRUE</code> smooths each cell over the same
+circular buffer of radius <code>max_D</code> that
+<code>kernel_prep()</code> used for the survey points, so the map and
+the fitted model weight the landscape the same way. Cells near the
+raster edge have part of that buffer outside the landscape, so treat
+predictions there with more caution.</p>
+<p>Two cautions apply to components.
+<code>summary(fit, profile = TRUE)</code> and
+<code>profile_sigma()</code> on a component profile that data set alone,
+not the joint likelihood. Use the profile limits that
+<code>multiScale_joint()</code> reports instead. And a shared
+coefficient enters a component’s model as an offset named
+<code>.msr_joint_offset</code>, so effect curves and maps of that
+covariate are not yet available from the component.</p>
+</div>
+<div id="find-each-parameter-and-its-units" class="section level1" number="10">
+<h1><span class="header-section-number">10</span> Find each parameter
+and its units</h1>
+<table>
+<colgroup>
+<col width="16%" />
+<col width="26%" />
+<col width="25%" />
+<col width="31%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th align="left">Parameter</th>
+<th align="left">Where it appears</th>
+<th align="left">Scale and units</th>
+<th align="left">How to interpret it</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td align="left">Joint scale (sigma)</td>
+<td align="left"><code>coef(joint)</code>,
+<code>joint$parameters</code></td>
+<td align="left">Map units</td>
+<td align="left">The common scale, or the ecological scale under a
+footprint structure. Convert to a distance with
+<code>kernel_dist()</code> on a component</td>
+</tr>
+<tr class="even">
+<td align="left">Apparent scale</td>
+<td align="left"><code>joint$scales$sigma</code></td>
+<td align="left">Map units</td>
+<td align="left">The scale each data set sees. It equals sigma for point
+surveys and sqrt(sigma^2 + (kappa * tau)^2) under a footprint</td>
+</tr>
+<tr class="odd">
+<td align="left">Footprint factor (kappa)</td>
+<td align="left"><code>joint$parameters</code></td>
+<td align="left">Unitless</td>
+<td align="left">Multiplies the stated footprint SDs. 1 is the stated
+footprint and 0 the common scale</td>
+</tr>
+<tr class="even">
+<td align="left">Shared coefficient (beta)</td>
+<td align="left"><code>coef(joint)</code>,
+<code>joint$parameters</code></td>
+<td align="left">Link scale, per pooled SD of the smoothed
+covariate</td>
+<td align="left">Use <code>exp()</code> for a log or cloglog link</td>
+</tr>
+<tr class="odd">
+<td align="left">Native coefficients</td>
+<td align="left"><code>summary(joint)</code>,
+<code>joint$fits$&lt;name&gt;$opt_mod</code></td>
+<td align="left">Link scale, per SD of that data set’s covariate</td>
+<td align="left">As for any fit from
+<code>multiScale_optim()</code></td>
+</tr>
+<tr class="even">
+<td align="left">Test against separate scales</td>
+<td align="left"><code>joint$comparison</code>,
+<code>anova()</code></td>
+<td align="left">Chi-square</td>
+<td align="left">Little power with two or three data sets</td>
+</tr>
+<tr class="odd">
+<td align="left">Residual correlation at shared sites</td>
+<td align="left"><code>joint$residual_correlation</code></td>
+<td align="left">Spearman correlation</td>
+<td align="left">Clearly positive values call for
+<code>uncertainty = &quot;jackknife&quot;</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<div id="check-these-before-you-report" class="section level1" number="11">
+<h1><span class="header-section-number">11</span> Check these before you
+report</h1>
+<ul>
+<li><strong>Matching covariates.</strong> Use the same raster, with the
+same layer names, for every data set. A covariate present in only one
+data set always keeps its own scale.</li>
+<li><strong>The separate fits.</strong> Each separate fit supplies the
+starting point for the joint fit. <code>multiScale_joint()</code> warns
+when it finds a better optimum for a separate fit than the fit you
+supplied, and it names that data set. Refit that data set before you
+report it alone.</li>
+<li><strong>Search limits.</strong> The <code>at_bound</code> and
+<code>bound_limited</code> columns of <code>joint$parameters</code> flag
+an estimate or a profile limit at the edge of the search range. Widen
+<code>max_D</code> (and run <code>kernel_prep()</code> again) before
+relying on such a scale.</li>
+<li><strong>Independence.</strong> Supply <code>cluster</code> whenever
+surveys share sites, and report jackknife intervals when the residual
+correlation is clearly positive.</li>
+<li><strong>Footprints.</strong> State footprints as per-axis standard
+deviations in map units, using <code>footprint_sd()</code>, and use 0
+for point surveys.</li>
+<li><strong>Current limits.</strong> <code>multiScale_joint()</code>
+combines fits from the default <code>backend = &quot;refit&quot;</code> of
+<code>multiScale_optim()</code> with a Gaussian or exponential kernel.
+It does not yet accept fits that use <code>radius_grid</code> or
+hard-radius metric covariates, and the jackknife is not yet available
+for <code>unmarked</code> models.</li>
+</ul>
+</div>
+<div id="quick-reference" class="section level1" number="12">
+<h1><span class="header-section-number">12</span> Quick reference</h1>
+<div class="sourceCode" id="cb15"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" tabindex="-1"></a><span class="co"># 1. Fit each data set alone, with the same raster and layer names</span></span>
+<span id="cb15-2"><a href="#cb15-2" tabindex="-1"></a>in_a  <span class="ot">&lt;-</span> <span class="fu">kernel_prep</span>(pts_a, landscape, <span class="at">max_D =</span> <span class="dv">800</span>, <span class="at">kernel =</span> <span class="st">&quot;gaussian&quot;</span>)</span>
+<span id="cb15-3"><a href="#cb15-3" tabindex="-1"></a>in_b  <span class="ot">&lt;-</span> <span class="fu">kernel_prep</span>(pts_b, landscape, <span class="at">max_D =</span> <span class="dv">800</span>, <span class="at">kernel =</span> <span class="st">&quot;gaussian&quot;</span>)</span>
+<span id="cb15-4"><a href="#cb15-4" tabindex="-1"></a>fit_a <span class="ot">&lt;-</span> <span class="fu">multiScale_optim</span>(<span class="fu">glm</span>(count <span class="sc">~</span> habitat, <span class="at">family =</span> poisson,</span>
+<span id="cb15-5"><a href="#cb15-5" tabindex="-1"></a>                              <span class="at">data =</span> <span class="fu">data.frame</span>(dat_a, in_a<span class="sc">$</span>kernel_dat)), in_a)</span>
+<span id="cb15-6"><a href="#cb15-6" tabindex="-1"></a>fit_b <span class="ot">&lt;-</span> <span class="fu">multiScale_optim</span>(<span class="fu">glm</span>(present <span class="sc">~</span> habitat, <span class="at">family =</span> <span class="fu">binomial</span>(<span class="at">link =</span> <span class="st">&quot;cloglog&quot;</span>),</span>
+<span id="cb15-7"><a href="#cb15-7" tabindex="-1"></a>                              <span class="at">data =</span> <span class="fu">data.frame</span>(dat_b, in_b<span class="sc">$</span>kernel_dat)), in_b)</span>
+<span id="cb15-8"><a href="#cb15-8" tabindex="-1"></a>fits <span class="ot">&lt;-</span> <span class="fu">list</span>(<span class="at">counts =</span> fit_a, <span class="at">presence =</span> fit_b)</span>
+<span id="cb15-9"><a href="#cb15-9" tabindex="-1"></a></span>
+<span id="cb15-10"><a href="#cb15-10" tabindex="-1"></a><span class="co"># 2. One scale for both, and the comparison with separate scales</span></span>
+<span id="cb15-11"><a href="#cb15-11" tabindex="-1"></a>common   <span class="ot">&lt;-</span> <span class="fu">multiScale_joint</span>(fits, <span class="at">scales =</span> <span class="st">&quot;common&quot;</span>)</span>
+<span id="cb15-12"><a href="#cb15-12" tabindex="-1"></a>separate <span class="ot">&lt;-</span> <span class="fu">multiScale_joint</span>(fits, <span class="at">scales =</span> <span class="st">&quot;separate&quot;</span>, <span class="at">profile =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb15-13"><a href="#cb15-13" tabindex="-1"></a>common                       <span class="co"># joint scale, profile interval, test against separate</span></span>
+<span id="cb15-14"><a href="#cb15-14" tabindex="-1"></a><span class="fu">anova</span>(common, separate)      <span class="co"># likelihood-ratio test (little power with 2-3 data sets)</span></span>
+<span id="cb15-15"><a href="#cb15-15" tabindex="-1"></a><span class="fu">AIC</span>(common, separate)        <span class="co"># within 2 units: comparable support</span></span>
+<span id="cb15-16"><a href="#cb15-16" tabindex="-1"></a></span>
+<span id="cb15-17"><a href="#cb15-17" tabindex="-1"></a><span class="co"># 3. Surveys that share sites</span></span>
+<span id="cb15-18"><a href="#cb15-18" tabindex="-1"></a>common_sites <span class="ot">&lt;-</span> <span class="fu">multiScale_joint</span>(fits, <span class="at">cluster =</span> <span class="st">&quot;site&quot;</span>)</span>
+<span id="cb15-19"><a href="#cb15-19" tabindex="-1"></a>common_sites<span class="sc">$</span>residual_correlation          <span class="co"># clearly positive: use the jackknife</span></span>
+<span id="cb15-20"><a href="#cb15-20" tabindex="-1"></a><span class="fu">multiScale_joint</span>(fits, <span class="at">cluster =</span> <span class="st">&quot;site&quot;</span>, <span class="at">uncertainty =</span> <span class="st">&quot;jackknife&quot;</span>, <span class="at">groups =</span> <span class="dv">10</span>)</span>
+<span id="cb15-21"><a href="#cb15-21" tabindex="-1"></a></span>
+<span id="cb15-22"><a href="#cb15-22" tabindex="-1"></a><span class="co"># 4. One habitat coefficient for both (log and cloglog links)</span></span>
+<span id="cb15-23"><a href="#cb15-23" tabindex="-1"></a>shared <span class="ot">&lt;-</span> <span class="fu">multiScale_joint</span>(fits, <span class="at">share =</span> <span class="st">&quot;habitat&quot;</span>)</span>
+<span id="cb15-24"><a href="#cb15-24" tabindex="-1"></a><span class="fu">exp</span>(<span class="fu">coef</span>(shared)[<span class="st">&quot;beta:habitat&quot;</span>])          <span class="co"># change in abundance per SD of habitat</span></span>
+<span id="cb15-25"><a href="#cb15-25" tabindex="-1"></a></span>
+<span id="cb15-26"><a href="#cb15-26" tabindex="-1"></a><span class="co"># 5. A survey measured over an area</span></span>
+<span id="cb15-27"><a href="#cb15-27" tabindex="-1"></a>tau <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="at">counts =</span> <span class="dv">0</span>, <span class="at">presence =</span> <span class="dv">0</span>, <span class="at">acoustic =</span> <span class="fu">footprint_sd</span>(<span class="st">&quot;disk&quot;</span>, <span class="dv">300</span>))</span>
+<span id="cb15-28"><a href="#cb15-28" tabindex="-1"></a>fp  <span class="ot">&lt;-</span> <span class="fu">multiScale_joint</span>(<span class="fu">c</span>(fits, <span class="at">acoustic =</span> <span class="fu">list</span>(fit_c)), <span class="at">scales =</span> <span class="st">&quot;footprint&quot;</span>,</span>
+<span id="cb15-29"><a href="#cb15-29" tabindex="-1"></a>                        <span class="at">footprint =</span> tau)</span>
+<span id="cb15-30"><a href="#cb15-30" tabindex="-1"></a>fp<span class="sc">$</span>parameters                 <span class="co"># ecological scale</span></span>
+<span id="cb15-31"><a href="#cb15-31" tabindex="-1"></a>fp<span class="sc">$</span>scales                     <span class="co"># apparent scale in each data set</span></span>
+<span id="cb15-32"><a href="#cb15-32" tabindex="-1"></a></span>
+<span id="cb15-33"><a href="#cb15-33" tabindex="-1"></a><span class="co"># 6. Plots and maps from a component fit</span></span>
+<span id="cb15-34"><a href="#cb15-34" tabindex="-1"></a><span class="fu">plot_marginal_effects</span>(fp<span class="sc">$</span>fits<span class="sc">$</span>counts)</span>
+<span id="cb15-35"><a href="#cb15-35" tabindex="-1"></a>smooth <span class="ot">&lt;-</span> <span class="fu">kernel_scale.raster</span>(landscape, <span class="at">multiScaleR =</span> fp<span class="sc">$</span>fits<span class="sc">$</span>counts,</span>
+<span id="cb15-36"><a href="#cb15-36" tabindex="-1"></a>                              <span class="at">scale_center =</span> <span class="cn">TRUE</span>, <span class="at">match_buffer =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb15-37"><a href="#cb15-37" tabindex="-1"></a><span class="fu">plot</span>(<span class="fu">predict</span>(fp<span class="sc">$</span>fits<span class="sc">$</span>counts, <span class="at">newdata =</span> smooth, <span class="at">type =</span> <span class="st">&quot;response&quot;</span>))</span></code></pre></div>
+<div id="summary-of-key-functions" class="section level2" number="12.1">
+<h2><span class="header-section-number">12.1</span> Summary of key
+functions</h2>
+<table>
+<colgroup>
+<col width="52%" />
+<col width="47%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th align="left">Function</th>
+<th align="left">Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td align="left"><code>multiScale_optim()</code></td>
+<td align="left">Fit each data set alone. Its fits are the input to
+<code>multiScale_joint()</code></td>
+</tr>
+<tr class="even">
+<td align="left"><code>multiScale_joint()</code></td>
+<td align="left">Estimate scales, and optionally coefficients, jointly
+across data sets</td>
+</tr>
+<tr class="odd">
+<td align="left"><code>footprint_sd()</code></td>
+<td align="left">Convert a sampling geometry to a footprint SD in map
+units</td>
+</tr>
+<tr class="even">
+<td align="left"><code>anova()</code>, <code>AIC()</code></td>
+<td align="left">Compare joint structures fitted to the same data
+sets</td>
+</tr>
+<tr class="odd">
+<td align="left"><code>coef()</code>, <code>vcov()</code>,
+<code>logLik()</code>, <code>nobs()</code></td>
+<td align="left">Extract joint estimates, their covariance on the
+optimizer scale, the joint log-likelihood, and the number of
+observations</td>
+</tr>
+<tr class="even">
+<td align="left"><code>summary()</code></td>
+<td align="left">Print a joint fit with the native coefficients of each
+data set</td>
+</tr>
+<tr class="odd">
+<td align="left"><code>kernel_dist()</code></td>
+<td align="left">Convert a component’s sigma to an effective
+distance</td>
+</tr>
+<tr class="even">
+<td align="left"><code>plot_marginal_effects()</code>,
+<code>kernel_scale.raster()</code>, <code>predict()</code></td>
+<td align="left">Plot and map a component fit</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div id="see-also" class="section level2" number="12.2">
+<h2><span class="header-section-number">12.2</span> See also</h2>
+<ul>
+<li><strong><code>vignette(&quot;v01-quickstart&quot;, package = &quot;multiScaleR&quot;)</code></strong>,
+the core workflow and how to read a fitted model.</li>
+<li><strong><code>vignette(&quot;v02-user-guide&quot;, package = &quot;multiScaleR&quot;)</code></strong>,
+profile likelihood intervals and model selection with AIC and BIC.</li>
+<li><strong><code>vignette(&quot;v09-estimates-and-intervals&quot;, package = &quot;multiScaleR&quot;)</code></strong>,
+what each estimate and interval includes and leaves out.</li>
+<li><strong><code>vignette(&quot;v07-fitting-methods&quot;, package = &quot;multiScaleR&quot;)</code></strong>,
+the fitting routes of <code>multiScale_optim()</code> and the covariate
+types each accepts.</li>
+<li><strong><code>vignette(&quot;v12-distance-removal&quot;, package = &quot;multiScaleR&quot;)</code></strong>,
+point counts with detection modeled by distance, a source of half-normal
+footprints.</li>
+<li>The help pages <code>?multiScale_joint</code> and
+<code>?footprint_sd</code> give the details of each argument, and
+<code>?&quot;multiScaleR-glossary&quot;</code> defines the terms used in these
+vignettes.</li>
+</ul>
+</div>
+</div>
+
+
+
+<!-- code folding -->
+
+
+<!-- dynamically load mathjax for compatibility with self-contained -->
+<script>
+  (function () {
+    var script = document.createElement("script");
+    script.type = "text/javascript";
+    script.src  = "https://mathjax.rstudio.com/latest/MathJax.js?config=TeX-AMS-MML_HTMLorMML";
+    document.getElementsByTagName("head")[0].appendChild(script);
+  })();
+</script>
+
+</body>
+</html>

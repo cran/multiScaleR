@@ -20,7 +20,7 @@ them on one data set.
    \code{"refit"} (default) \tab Any model that \code{stats::update()}, the \code{unmarked} equivalent, or a \code{refit_fn} can refit \tab Kernel scales and shapes. The model's own parameters are refit at every candidate \tab Hessian (Wald) standard errors for smooth kernels. Profile likelihood with \code{summary(fit, profile = TRUE)} \cr
    \code{"profile_glm"} \tab Gaussian identity, Poisson log, and binomial logit \code{glm()} fits, and NB2 log-link fits \tab Kernel scales and NB2 theta. Coefficients are solved at every candidate \tab Joint Wald limits when the checks below pass \cr
    \code{"joint_nb2"} \tab NB2 log-link fits, including the exact Poisson boundary \tab Kernel scales, coefficients, and dispersion \tab Joint Wald limits when the checks pass. None at the Poisson boundary \cr
-   \code{"joint_mixed"} \tab Poisson and NB2 \code{glmmTMB} fits with one random intercept \tab Kernel scales and all model parameters, with the random intercept integrated out \tab None. Coefficient uncertainty is conditional on the scales \cr
+   \code{"joint_mixed"} \tab Poisson and NB2 \code{glmmTMB} fits with one random intercept \tab Kernel scales and all model parameters, with the random intercept integrated out \tab Wald limits for each scale that passes its checks. Profile likelihood with \code{summary(fit, profile = TRUE)}. Coefficient uncertainty is conditional on the scales \cr
    \code{"conditional_logit"} \tab Step-selection models from \code{survival::clogit()} or \code{amt::fit_clogit()} \tab Smooth kernel scales and conditional-logistic coefficients \tab None. Coefficient uncertainty is conditional on the scales \cr
 }
 
@@ -38,7 +38,13 @@ posterior instead. See \link[=multiScaleR_bayes-class]{multiScaleR_bayes} and th
 The default backend uses the L-BFGS-B algorithm (a bounded quasi-Newton
 search) to maximize the log-likelihood over sigma, and over shape for the
 \code{"expow"} kernel. At each candidate scale it refits the model, so the
-regression coefficients take their fitted values for that scale. Candidate
+regression coefficients take their fitted values for that scale. When
+every optimized scale is a smooth kernel bandwidth, it starts from the
+best point of a coarse grid of sigma values and searches on the log scale
+of sigma, which keeps it from
+stopping on a lesser peak of the likelihood; see "Choose starting values"
+in \code{\link[=multiScale_optim]{multiScale_optim()}}. \code{start_strategy = "single"} restores the earlier
+single start. Candidate
 scales that leave a covariate undefined at a modeled observation are
 rejected, so every candidate is compared on the same sample. The final
 \code{sample_size} entry of \code{\link[=diagnostics]{diagnostics()}} reports the prepared and fitted row
@@ -57,8 +63,12 @@ gives an absurdly large curvature. This case also gives a warning, because
 it means the model is hard to refit near the estimate.
 
 A smooth kernel or shape parameter within \code{1e-5} of a search bound, on the
-log scale, invalidates the Wald approximation. Its standard errors and Wald
-limits are withheld. The raw Hessian, the original curvature status, and a
+log scale, invalidates the Wald approximation for that parameter. Its
+standard error and Wald limits are withheld. The other smooth parameters keep
+Wald standard errors from their own block of the Hessian, which holds the
+bounded parameters fixed at their bounds;
+\code{diagnostics(fit)$refit_hessian$conditional_on} names those bounded
+parameters. The raw Hessian, the original curvature status, and a
 table of parameter bounds stay in \code{diagnostics(fit)$refit_hessian}. A lower
 bound of zero is flagged only when it is reached. This flag is numerical. It
 does not establish that a scale is identified or give a calibrated interval.
@@ -267,6 +277,29 @@ bound does not establish a finite dispersion maximum. The marginal
 covariance and Hessian are missing whenever joint uncertainty is
 unavailable.
 
+A kernel parameter at a search bound does not withhold
+joint uncertainty when every other rule passes for the remaining
+parameters. Joint covariance and joint prediction uncertainty then hold the
+bounded kernel parameters fixed at their bounds. They come from the observed
+information with those parameters removed, which must be positive and well
+conditioned, with every remaining log-kernel standard error at most one.
+Competing modes, a dispersion bound, a Poisson-compatible NB2 fit, or every
+kernel parameter at a bound still withholds them. \code{vcov(fit)} returns zero
+rows and columns for the held parameters, the marginal Hessian is missing
+for them, and \code{diagnostics(fit)$profile_glm$joint_conditional_on} names
+them. \code{uncertainty_available} stays \code{FALSE}. The rule is the same for
+\code{"profile_glm"} and \code{"joint_nb2"}.
+
+The scale table applies the kernel-specific rules one parameter at a time.
+A kernel parameter loses its standard error and Wald limits only when it sits
+at a search bound, its own log-scale standard error exceeds one, or competing
+starts move it by more than 0.5 log units. Bounded kernel parameters are
+dropped from the observed information, so the remaining standard errors hold
+them fixed at their bounds, and \code{diagnostics(fit)$profile_glm} names them in
+\code{scale_se_conditional_on}. Unusable information, a dispersion bound, a
+Poisson-compatible NB2 fit, or the exact Poisson boundary still withholds
+every scale standard error.
+
 Predictions with \code{uncertainty = "conditional"} at the Poisson boundary
 condition on both the kernel parameters and the boundary dispersion. They
 say nothing about uncertainty in either. See \link{multiScaleR-prediction}.
@@ -279,9 +312,10 @@ kernel values from before the search. Refit through \code{\link[=multiScale_opti
 the NB2 dispersion while it profiles each sigma. It reports the connected
 likelihood region around the selected solution. Limits that reach a search
 bound are labeled \code{"profile-bound-limited"} and are not fully resolved
-confidence limits. \code{\link[=profile_sigma]{profile_sigma()}} instead holds the other kernel
-parameters fixed while it reestimates the coefficients and NB2 dispersion.
-Neither is guaranteed to find likelihood modes the search never visited.
+confidence limits. \code{\link[=profile_sigma]{profile_sigma()}} holds the other kernel parameters
+fixed by default while it reestimates the coefficients and NB2 dispersion;
+with \code{method = "profile"} it reoptimizes them as well. Neither is
+guaranteed to find likelihood modes the search never visited.
 }
 
 \subsection{Compare with an ordinary GLM}{
@@ -325,13 +359,62 @@ The result's \code{opt_mod} is the final native \code{glmmTMB} fit, and \code{mi
 records the log scales, bounds, starts, every outcome, and the selected
 start. Narrow raw prediction data keep fixed-transform inputs for effect
 curves once the temporary refit data are gone. \code{diagnostics(fit)$joint_mixed}
-reports eligibility and scale-boundary flags. Scale uncertainty has not been
-calibrated: scale standard errors and legacy scale Hessians are \code{NA}, and
-joint intervals are unavailable. Coefficient and prediction covariance
-condition on the selected scales. Use
+reports eligibility and scale-boundary flags. As with the analytic GLM
+backends, an estimate whose distance is more than half of \code{max_D} records the
+\code{max_distance} diagnostic and warning code, and \code{fit$next_run} suggests a
+follow-up \code{max_D} and starts.
+
+Scale standard errors come from the joint Hessian of the selected start,
+which TMB computes for the Laplace-approximated likelihood with every model
+parameter free. \code{fit$scale_est$SE} is sigma times the standard error of
+log(sigma), and \code{summary(fit)} reports Wald limits on the log scale, as for
+\code{"profile_glm"}. The checks match that backend, one scale at a time. A scale
+within \code{1e-5} of a search bound on the log scale loses its standard error,
+and the other scales hold it fixed at its bound. A scale also loses its
+standard error when its log-scale standard error exceeds one, or when
+another start within the 95 percent likelihood threshold moves it by more
+than 0.5 log units. A Hessian that is not positive definite, or unusable
+covariance, withholds every scale standard error.
+\code{diagnostics(fit)$joint_mixed} gives the status, the reason for each scale,
+and the bounded scales held fixed. Legacy scale Hessians stay \code{NA}.
+
+Treat these limits with caution. In a simulation with one Gaussian kernel
+mean and 200 points in 40 sites, 95 percent Wald intervals held the true
+sigma in 77 percent to 97 percent of interior fits, depending on the scale
+and response family. They fell short where the likelihood was sharply
+peaked near the estimate but stayed close to its maximum over a wider range
+of scales. The
+limits describe local curvature only, and coefficient and prediction
+covariance still condition on the selected scales. Use
 \code{predict(fit, se.fit = TRUE, uncertainty = "conditional")} or
 \code{predict(fit$opt_mod, ...)}. This backend does not extend the
 single-predictor NB2 contract of \code{\link[=scale_inference]{scale_inference()}}.
+
+\code{summary(fit, profile = TRUE)} reports profile-likelihood limits instead.
+For each scale in turn, it holds sigma at candidate values and refits the
+native \code{glmmTMB} model, the same new fit that checks each start. The
+coefficients, the random-intercept standard deviation, and any NB2
+dispersion are re-estimated, and the random intercept is integrated out
+as in the fit. With several scales, the other scales are re-estimated too,
+on the joint likelihood from the optimum of each eligible start, and a
+native refit checks that value. As for the analytic GLM backends, the
+limits bound the connected region around the estimate where the
+likelihood-ratio statistic stays below the 95 percent chi-square quantile
+with one degree of freedom. A limit that reaches a search bound is labeled
+\code{"profile-bound-limited"} and is not a fully resolved confidence limit.
+Every scale gets profile limits, including one whose standard error is
+withheld, for example at a search bound. Profiling stops with an error when
+a refit fails or finds a better optimum than the fit, and it needs the
+optional packages and the refit data stored in \code{mixed_fit}. In the same
+simulation, profile intervals held the true sigma in 842 of 900 data sets
+(89 percent to 96 percent by scale and family), against 821 of 899 for the
+Wald intervals. Where Wald coverage was lowest, NB2 at a true sigma of 240,
+the profile intervals held it in 133 of 150 data sets and the Wald
+intervals in 115 of 149. Profile limits therefore describe scale
+uncertainty better than the Wald limits, but they can still fall short of
+nominal coverage, as they did in that scenario. Each profile took a median
+of 2 to 5 seconds there. \code{\link[=profile_sigma]{profile_sigma()}} holds the other scales at their
+estimates unless \code{method = "profile"}.
 }
 
 \section{Conditional-logistic backend}{
@@ -340,7 +423,9 @@ likelihood of a finite choice set: one used step and at least one available
 step per set. See \code{vignette("v10-step-selection", package = "multiScaleR")}.
 \subsection{Models and data it accepts}{
 
-Use a \code{survival::clogit()} model fitted with \code{model = TRUE}, or an
+Use a \code{survival::clogit()} model fitted with \code{model = TRUE}, a
+\code{survival::coxph()} model with a constant-time response such as
+\code{Surv(rep(1, nrow(dat)), case)}, or an
 \code{amt::fit_clogit()} wrapper, with Gaussian or exponential kernels and one
 bare \code{strata(choice_id)} term. A quoted choice-set ID is still one bare
 variable, and special-call text inside a quoted predictor name is not read

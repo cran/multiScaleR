@@ -65,10 +65,13 @@ depend on \code{family}. They are \code{c("rmse", "mae")} for Gaussian,
 \code{c("rmse", "mae", "neg_log_score", "deviance")} for Poisson,
 \code{c("neg_log_score", "brier")} for binomial, and
 \code{c("rmse", "mae", "neg_log_score")} for NB2 and Gamma. You can request a
-subset of the defaults, but not other scores. NB2 and Gamma leave out the
-deviance because its value depends on theta or the dispersion, which
-makes it unsuitable for comparing models. Lower is better for every
-score, and the \link[=multiScaleR_cv-class]{multiScaleR_cv} page defines each one.}
+subset of the defaults, but not other scores, with one exception.
+Gaussian fits can add \code{"neg_log_score"}, as in
+\code{metrics = c("rmse", "mae", "neg_log_score")}; see "Gaussian log
+scores". NB2 and Gamma leave out the deviance because its value depends
+on theta or the dispersion, which makes it unsuitable for comparing
+models. Lower is better for every score, and the \link[=multiScaleR_cv-class]{multiScaleR_cv}
+page defines each one.}
 
 \item{keep_fits}{Logical. The default \code{FALSE} keeps the predictions, scores,
 fold estimates, and compact diagnostics. \code{TRUE} also keeps the full fitted
@@ -124,7 +127,8 @@ happen within the analysis rows of each fold, so do not supply predictors
 standardized with all rows. The section "Formula terms that learn from the
 data" in \code{\link[=cross_validate]{cross_validate()}} lists the supported terms and their limits.
 Missing values are never dropped silently, and native warnings and failed
-folds are kept.
+folds are kept. When any fold fails, the function gives one warning with
+the number of failed folds and their first distinct reasons.
 }
 
 \section{Binomial responses}{

@@ -17,7 +17,8 @@ kernel_prep(
   verbose = TRUE,
   bin = TRUE,
   nbins = 256L,
-  store_cell_data = TRUE
+  store_cell_data = TRUE,
+  bin_domain = c("observed", "envelope")
 )
 }
 \arguments{
@@ -78,8 +79,14 @@ values into distance bins. \code{\link[=multiScale_optim]{multiScale_optim()}} t
 means from the bins instead of every cell, which is much faster and no
 longer depends on \code{max_D}, at the cost of a negligible approximation.
 The analytic backends and \code{\link[=multiScale_bayes]{multiScale_bayes()}} require it for kernel
-means. Landscape and surface metrics are never binned. \code{FALSE} forces exact cell-by-cell
-evaluation.}
+means. With the default \code{refit} backend it also bins kernel-weighted
+surface metrics (\code{surface_var(weighted = TRUE)} with \code{"sq"}, \code{"ssk"}, or
+\code{"sku"}): each cell's centered value powers are split between the two
+nearest distance nodes, which keeps their approximation as small as that
+of a binned kernel mean. Weighted \code{"sa"}, \code{kernel = "fixed"}, landscape
+metrics, and hard-radius surface metrics are never binned, and the
+analytic backends and \code{\link[=multiScale_bayes]{multiScale_bayes()}} evaluate weighted surface
+metrics from every cell. \code{FALSE} forces exact cell-by-cell evaluation.}
 
 \item{nbins}{Integer, at least 2. Number of equal-width distance bins when
 \code{bin = TRUE}. More bins increase accuracy and memory. The default
@@ -87,12 +94,22 @@ evaluation.}
 figures. Ignored when \code{bin = FALSE}.}
 
 \item{store_cell_data}{Logical. If \code{TRUE} (default), the per-cell distances
-(\code{d_list}) and values (\code{raw_cov}) are kept. If \code{FALSE}, they are dropped
-after binning, often shrinking the object by one to two orders of
-magnitude. This lean mode needs \code{bin = TRUE} and only kernel means. With
-landscape or surface metrics, or \code{bin = FALSE}, the cell data are kept
-and a message says so. The bins suffice for optimization,
-\code{\link[=profile_sigma]{profile_sigma()}}, and the final refit.}
+(\code{d_list}) and values (\code{raw_cov}) are kept. If \code{FALSE}, only the distance
+bins are kept, often shrinking the object by one to two orders of
+magnitude. This lean mode needs \code{bin = TRUE} and only kernel means. It
+also prepares the inputs faster and in much less memory, because each
+point's cells are binned as they are read instead of being stored first
+(see "Manage memory" below). With landscape or surface metrics, or
+\code{bin = FALSE}, the cell data are kept and a message says so. The bins
+suffice for optimization, \code{\link[=profile_sigma]{profile_sigma()}}, and the final refit.
+Cross-validation of a lean object also needs \code{bin_domain = "envelope"}.}
+
+\item{bin_domain}{Character. Where the distance bins end when
+\code{bin = TRUE}. The default \code{"observed"} ends them at the largest cell
+distance found around any point. \code{"envelope"} ends them at \code{max_D} plus
+half a cell diagonal, the edges that \code{\link[=cross_validate]{cross_validate()}} uses, and also
+stores what a lean object needs to be cross-validated without its cells.
+See "Bin edges for cross-validation" below. Ignored when \code{bin = FALSE}.}
 }
 \value{
 An object of class \code{multiScaleR_data}, a list. Its full structure
@@ -133,9 +150,20 @@ joined back to the points.
 Each point's buffer is the circle of radius \code{max_D}, and every cell it
 intersects is extracted, including partly covered boundary cells, which
 keep their full kernel weight. Missing cells drop out of each weighted
-mean, and the remaining weights renormalize. Extraction runs in batches of
-25 points to limit the peak memory of temporary tables. Point order,
-returned values, and distances are not affected.
+mean, and the remaining weights renormalize.
+
+\code{kernel_prep()} finds each buffer's cells directly on the raster grid and
+reads the raster in windows of about 64 MB (larger only when a single
+buffer needs more). Each buffer is the 120-sided polygon that
+\code{sf::st_buffer()} builds, and every cell that shares area with it is
+included, so the cells, distances, and bins are those of an extraction
+with \code{exactextractr}. The full preparation returns the same object,
+although the starting covariates can differ in the last digits on some
+platforms.
+This applies to point geometries in a projected CRS shared with the
+raster. In other cases, or after \code{options(multiScaleR.fast_bins = FALSE)},
+\code{kernel_prep()} extracts the buffers with \code{exactextractr} in batches of 25
+points, which takes several times longer.
 }
 
 \section{Manage memory}{
@@ -143,6 +171,29 @@ A larger \code{max_D} extracts more cells per point. Check the size of the
 object and the memory needed for parallel optimization with
 \code{\link[=estimate_multiscale_ram]{estimate_multiscale_ram()}}. When every covariate is a kernel mean,
 \code{store_cell_data = FALSE} keeps only the bins.
+
+The full preparation stores every point's cells, so its memory grows with
+the number of points times the cells per buffer. Lean mode instead adds
+each point's cells to its bins as it reads them and never stores them.
+Memory then depends on the number of points and bins rather than on the
+number of cells, and preparation is faster still. The starting covariates
+in \code{kernel_dat} agree with those of the full preparation to rounding error.
+When lean mode cannot read the grid directly (see above), it extracts the
+cells as the full preparation does and drops them after binning.
+}
+
+\section{Bin edges for cross-validation}{
+The cross-validation functions (\code{\link[=cross_validate]{cross_validate()}} and its variants) rebuild
+the distance bins inside every fold from the analysis points alone, with
+edges from 0 to \code{max_D} plus half a cell diagonal. The default
+\code{bin_domain = "observed"} ends the bins at the largest cell distance around
+any point, so a fold needs the cell data and a lean object cannot be
+cross-validated. With \code{bin_domain = "envelope"}, the bins use the
+cross-validation edges and keep per-point distance sums, so a lean object
+gives the same cross-validation results as one that keeps its cells.
+Preparation stops if a cell lies outside the envelope. The extra summaries
+add about 6\% to the bins, and a fit from envelope bins differs slightly from
+one from observed bins, so use one rule for every model you compare.
 }
 
 \section{Related preparation functions}{

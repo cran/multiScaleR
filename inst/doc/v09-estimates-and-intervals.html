@@ -361,6 +361,10 @@ effect</a>
 <ul>
 <li><a href="#examine-the-whole-likelihood-for-one-scale" id="toc-examine-the-whole-likelihood-for-one-scale"><span class="toc-section-number">4.1</span> Examine the whole likelihood for
 one scale</a></li>
+<li><a href="#profile-one-scale-while-the-others-adjust" id="toc-profile-one-scale-while-the-others-adjust"><span class="toc-section-number">4.2</span> Profile one scale while the others
+adjust</a></li>
+<li><a href="#test-two-scales-for-one-layer" id="toc-test-two-scales-for-one-layer"><span class="toc-section-number">4.3</span> Test two scales for one
+layer</a></li>
 </ul></li>
 <li><a href="#separate-an-expected-count-from-a-count-you-might-record" id="toc-separate-an-expected-count-from-a-count-you-might-record"><span class="toc-section-number">5</span> Separate an expected count from a
 count you might record</a></li>
@@ -377,6 +381,7 @@ report</a></li>
 <li><a href="#summary-of-key-functions" id="toc-summary-of-key-functions"><span class="toc-section-number">10.1</span> Summary of key functions</a></li>
 <li><a href="#see-also" id="toc-see-also"><span class="toc-section-number">10.2</span> See also</a></li>
 </ul></li>
+<li><a href="#references" id="toc-references"><span class="toc-section-number">11</span> References</a></li>
 </ul>
 </div>
 
@@ -393,8 +398,10 @@ own interval, and the three are not interchangeable.</p>
 leaves out, and how to choose the one your question needs. It works
 through three examples. The first fits a count model and compares two
 intervals for the same prediction. The second checks how well the data
-locate a single scale of effect. The third uses a stored Bayesian fit to
-separate an expected count from a count you might record.</p>
+locate a scale of effect, including when two correlated layers can trade
+roles and when one layer acts at two scales. The third uses a stored
+Bayesian fit to separate an expected count from a count you might
+record.</p>
 <p>Read <code>vignette(&quot;v01-quickstart&quot;, package = &quot;multiScaleR&quot;)</code>
 first. The Bayesian example reuses the fitted model from
 <code>vignette(&quot;v13-bayesian-scales&quot;, package = &quot;multiScaleR&quot;)</code>,
@@ -512,7 +519,16 @@ the Quick Start fit, because both backends maximize the same likelihood
 for this model. The last line reports whether the fit passed the
 numerical checks that a joint interval requires. When it is
 <code>FALSE</code>, only conditional intervals are available, and
-<code>diagnostics(fit)$profile_glm$reasons</code> says why.</p>
+<code>diagnostics(fit)$profile_glm$reasons</code> says why. The standard
+errors in <code>fit$scale_est</code> are checked one scale at a time, so
+a scale that passes its own checks keeps its standard error even when
+this flag is <code>FALSE</code>. One case keeps joint intervals with the
+flag <code>FALSE</code>: when the only failed check is a scale at a
+search bound,
+<code>diagnostics(fit)$profile_glm$joint_conditional_on</code> names
+that scale, and joint intervals hold it fixed at the bound. They are
+narrower than intervals that let that scale vary, so widen the search
+before you rely on them.</p>
 </div>
 <div id="predict-with-each-kind-of-uncertainty" class="section level2" number="3.2">
 <h2><span class="header-section-number">3.2</span> Predict with each
@@ -708,6 +724,218 @@ accepted it in 13 of 16. Test specific scales directly rather than
 reading the grid set as an interval. <code>?scale_inference</code>
 describes every element of the result.</p>
 </div>
+<div id="profile-one-scale-while-the-others-adjust" class="section level2" number="4.2">
+<h2><span class="header-section-number">4.2</span> Profile one scale
+while the others adjust</h2>
+<p><code>profile_sigma()</code> draws the likelihood across the search
+range for each covariate of a model with several scales. By default it
+changes one sigma and holds every other scale at its estimate. That
+curve is a <em>slice</em>, and it shows how well the data would locate
+this scale if the other scales were known. With
+<code>method = &quot;profile&quot;</code>, the other scales are refit at each
+value as well. That curve is the <em>profile likelihood</em>, the one
+whose limits <code>summary(fit, profile = TRUE)</code> reports.</p>
+<p>The two curves agree when the landscape layers are unrelated. They
+part ways when two layers are correlated, because a larger scale for one
+layer can make up for a smaller scale for the other. In the example,
+<code>habB</code> mixes the broad pattern of <code>habA</code> with a
+finer one, and the simulated counts respond to <code>habA</code> at a
+true sigma of 60 m and to <code>habB</code> at 150 m.</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a>rs  <span class="ot">&lt;-</span> <span class="fu">sim_rast</span>(<span class="at">dim =</span> <span class="dv">120</span>, <span class="at">resolution =</span> <span class="dv">10</span>, <span class="at">user_seed =</span> <span class="dv">11</span>)  <span class="co"># 1.2 km square, 10 m cells</span></span>
+<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a>mix <span class="ot">&lt;-</span> <span class="fl">0.6</span> <span class="sc">*</span> rs[[<span class="st">&quot;cont2&quot;</span>]] <span class="sc">+</span> <span class="fl">0.4</span> <span class="sc">*</span> rs[[<span class="st">&quot;cont1&quot;</span>]]            <span class="co"># habB shares habA&#39;s broad pattern</span></span>
+<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a>mm  <span class="ot">&lt;-</span> <span class="fu">minmax</span>(mix)</span>
+<span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a>layers <span class="ot">&lt;-</span> <span class="fu">c</span>(rs[[<span class="st">&quot;cont2&quot;</span>]], (mix <span class="sc">-</span> mm[<span class="dv">1</span>]) <span class="sc">/</span> (mm[<span class="dv">2</span>] <span class="sc">-</span> mm[<span class="dv">1</span>]))  <span class="co"># rescale habB to 0-1</span></span>
+<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a><span class="fu">names</span>(layers) <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="st">&quot;habA&quot;</span>, <span class="st">&quot;habB&quot;</span>)</span>
+<span id="cb6-6"><a href="#cb6-6" tabindex="-1"></a></span>
+<span id="cb6-7"><a href="#cb6-7" tabindex="-1"></a>sim_c <span class="ot">&lt;-</span> <span class="fu">sim_dat</span>(<span class="at">alpha =</span> <span class="fl">0.5</span>, <span class="at">beta =</span> <span class="fu">c</span>(<span class="fl">0.5</span>, <span class="fl">0.4</span>), <span class="at">kernel =</span> <span class="st">&quot;gaussian&quot;</span>,</span>
+<span id="cb6-8"><a href="#cb6-8" tabindex="-1"></a>                 <span class="at">sigma =</span> <span class="fu">c</span>(<span class="dv">60</span>, <span class="dv">150</span>), <span class="at">type =</span> <span class="st">&quot;count&quot;</span>, <span class="at">n_points =</span> <span class="dv">120</span>,</span>
+<span id="cb6-9"><a href="#cb6-9" tabindex="-1"></a>                 <span class="at">raster_stack =</span> layers, <span class="at">max_D =</span> <span class="dv">500</span>, <span class="at">user_seed =</span> <span class="dv">11</span>)</span>
+<span id="cb6-10"><a href="#cb6-10" tabindex="-1"></a><span class="fu">cor</span>(sim_c<span class="sc">$</span>df<span class="sc">$</span>habA, sim_c<span class="sc">$</span>df<span class="sc">$</span>habB)   <span class="co"># correlation of the kernel means at the true scales</span></span>
+<span id="cb6-11"><a href="#cb6-11" tabindex="-1"></a><span class="co">#&gt; [1] 0.8987725</span></span>
+<span id="cb6-12"><a href="#cb6-12" tabindex="-1"></a></span>
+<span id="cb6-13"><a href="#cb6-13" tabindex="-1"></a>inputs_c <span class="ot">&lt;-</span> <span class="fu">kernel_prep</span>(<span class="at">pts =</span> sim_c<span class="sc">$</span>pts, <span class="at">raster_stack =</span> layers, <span class="at">max_D =</span> <span class="dv">500</span>,</span>
+<span id="cb6-14"><a href="#cb6-14" tabindex="-1"></a>                        <span class="at">kernel =</span> <span class="st">&quot;gaussian&quot;</span>, <span class="at">bin =</span> <span class="cn">TRUE</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb6-15"><a href="#cb6-15" tabindex="-1"></a>df_c    <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(<span class="at">y =</span> sim_c<span class="sc">$</span>df<span class="sc">$</span>y, inputs_c<span class="sc">$</span>kernel_dat)</span>
+<span id="cb6-16"><a href="#cb6-16" tabindex="-1"></a>start_c <span class="ot">&lt;-</span> <span class="fu">glm</span>(y <span class="sc">~</span> habA <span class="sc">+</span> habB, <span class="at">family =</span> <span class="fu">poisson</span>(), <span class="at">data =</span> df_c)</span>
+<span id="cb6-17"><a href="#cb6-17" tabindex="-1"></a>fit_c   <span class="ot">&lt;-</span> <span class="fu">multiScale_optim</span>(start_c, inputs_c, <span class="at">backend =</span> <span class="st">&quot;profile_glm&quot;</span>,</span>
+<span id="cb6-18"><a href="#cb6-18" tabindex="-1"></a>                            <span class="at">n_cores =</span> <span class="dv">1</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb6-19"><a href="#cb6-19" tabindex="-1"></a>fit_c<span class="sc">$</span>scale_est   <span class="co"># sigma and SE, in meters</span></span>
+<span id="cb6-20"><a href="#cb6-20" tabindex="-1"></a><span class="co">#&gt;          Mean       SE</span></span>
+<span id="cb6-21"><a href="#cb6-21" tabindex="-1"></a><span class="co">#&gt; habA  15.9565       NA</span></span>
+<span id="cb6-22"><a href="#cb6-22" tabindex="-1"></a><span class="co">#&gt; habB 134.4483 23.22225</span></span></code></pre></div>
+<p><strong>How to read the output:</strong> The kernel means of the two
+layers are correlated at 0.90. The fit places <code>habA</code> at 16 m,
+far from its true 60 m, and withholds its standard error
+(<code>NA</code>), because the likelihood has competing modes for that
+scale. <code>habB</code> lands at 134 m, near its true value.</p>
+<div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a>slice_c <span class="ot">&lt;-</span> <span class="fu">profile_sigma</span>(fit_c, <span class="at">metric =</span> <span class="st">&quot;LL&quot;</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>)  <span class="co"># other scale held fixed</span></span>
+<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a>prof_c  <span class="ot">&lt;-</span> <span class="fu">profile_sigma</span>(fit_c, <span class="at">metric =</span> <span class="st">&quot;LL&quot;</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>,</span>
+<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a>                         <span class="at">method =</span> <span class="st">&quot;profile&quot;</span>, <span class="at">refine =</span> <span class="cn">TRUE</span>)      <span class="co"># other scale refit</span></span>
+<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a>prof_c<span class="sc">$</span>cutoff        <span class="co"># log-likelihood above which a sigma is supported (95%)</span></span>
+<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a><span class="co">#&gt; [1] -190.0629</span></span>
+<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a>prof_c<span class="sc">$</span>zero_effect   <span class="co"># log-likelihood of the model without each layer</span></span>
+<span id="cb7-7"><a href="#cb7-7" tabindex="-1"></a><span class="co">#&gt;      habA      habB </span></span>
+<span id="cb7-8"><a href="#cb7-8" tabindex="-1"></a><span class="co">#&gt; -188.9948 -191.0779</span></span></code></pre></div>
+<div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a>curves <span class="ot">&lt;-</span> <span class="fu">rbind</span>(</span>
+<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a>  <span class="fu">data.frame</span>(slice_c<span class="sc">$</span>profiles[, <span class="fu">c</span>(<span class="st">&quot;variable&quot;</span>, <span class="st">&quot;sigma&quot;</span>, <span class="st">&quot;LL&quot;</span>)], <span class="at">curve =</span> <span class="st">&quot;Slice&quot;</span>),</span>
+<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a>  <span class="fu">data.frame</span>(prof_c<span class="sc">$</span>profiles[, <span class="fu">c</span>(<span class="st">&quot;variable&quot;</span>, <span class="st">&quot;sigma&quot;</span>, <span class="st">&quot;LL&quot;</span>)], <span class="at">curve =</span> <span class="st">&quot;Profile&quot;</span>))</span>
+<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a><span class="fu">ggplot</span>(curves, <span class="fu">aes</span>(sigma, LL, <span class="at">linetype =</span> curve)) <span class="sc">+</span></span>
+<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a>  <span class="fu">geom_line</span>() <span class="sc">+</span></span>
+<span id="cb8-6"><a href="#cb8-6" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">size =</span> <span class="dv">1</span>) <span class="sc">+</span></span>
+<span id="cb8-7"><a href="#cb8-7" tabindex="-1"></a>  <span class="fu">geom_hline</span>(<span class="at">yintercept =</span> prof_c<span class="sc">$</span>cutoff, <span class="at">linetype =</span> <span class="st">&quot;dotted&quot;</span>) <span class="sc">+</span>  <span class="co"># 95% cutoff</span></span>
+<span id="cb8-8"><a href="#cb8-8" tabindex="-1"></a>  <span class="fu">facet_wrap</span>(<span class="sc">~</span> variable) <span class="sc">+</span></span>
+<span id="cb8-9"><a href="#cb8-9" tabindex="-1"></a>  <span class="fu">scale_x_log10</span>() <span class="sc">+</span></span>
+<span id="cb8-10"><a href="#cb8-10" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x =</span> <span class="st">&quot;Sigma (m)&quot;</span>, <span class="at">y =</span> <span class="st">&quot;Log-likelihood&quot;</span>, <span class="at">linetype =</span> <span class="cn">NULL</span>) <span class="sc">+</span></span>
+<span id="cb8-11"><a href="#cb8-11" tabindex="-1"></a>  <span class="fu">theme_bw</span>()</span></code></pre></div>
+<div class="float">
+<img role="img" aria-label="Log-likelihood across sigma for each layer. The slice (dashed) holds the other scale at its estimate; the profile (solid) refits it. Values above the dotted line are supported at 95%." src="data:image/png;base64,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" alt="Log-likelihood across sigma for each layer. The slice (dashed) holds the other scale at its estimate; the profile (solid) refits it. Values above the dotted line are supported at 95%." />
+<div class="figcaption"><strong><em>Log-likelihood across sigma for each
+layer. The slice (dashed) holds the other scale at its estimate; the
+profile (solid) refits it. Values above the dotted line are supported at
+95%.</em></strong></div>
+</div>
+<p><strong>How to read the plot:</strong> Each panel is one layer, and
+the dotted line is the 95% cutoff, 1.92 log-likelihood units below the
+maximum. The profile can only lie on or above the slice, because it lets
+the other scale adjust. For <code>habB</code>, the slice clears the
+cutoff at only 1 of its 10 values, around 136 m, so it suggests that the
+data pin <code>habB</code> there. The profile stays above the cutoff
+from 10 to 247 m, because a small <code>habB</code> scale lets
+<code>habA</code> take over the broad-scale effect. For
+<code>habA</code>, the profile never falls below the cutoff. The model
+without <code>habA</code> (<code>zero_effect</code>) is only 0.85
+log-likelihood units below the fit, so the data do not locate its
+scale.</p>
+<div class="sourceCode" id="cb9"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a>sm_c <span class="ot">&lt;-</span> <span class="fu">summary</span>(fit_c, <span class="at">profile =</span> <span class="cn">TRUE</span>)<span class="sc">$</span>opt_scale</span>
+<span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a>sm_c[, <span class="fu">c</span>(<span class="st">&quot;Mean&quot;</span>, <span class="st">&quot;2.5%&quot;</span>, <span class="st">&quot;97.5%&quot;</span>)]   <span class="co"># profile-likelihood limits, in meters</span></span>
+<span id="cb9-3"><a href="#cb9-3" tabindex="-1"></a><span class="co">#&gt;          Mean 2.5%   97.5%</span></span>
+<span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a><span class="co">#&gt; habA  15.9565   10 500.000</span></span>
+<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a><span class="co">#&gt; habB 134.4483   10 254.462</span></span>
+<span id="cb9-6"><a href="#cb9-6" tabindex="-1"></a><span class="fu">attr</span>(sm_c, <span class="st">&quot;interval_method&quot;</span>)        <span class="co"># how each row&#39;s limits were found</span></span>
+<span id="cb9-7"><a href="#cb9-7" tabindex="-1"></a><span class="co">#&gt;                    habA                    habB </span></span>
+<span id="cb9-8"><a href="#cb9-8" tabindex="-1"></a><span class="co">#&gt; &quot;profile-bound-limited&quot; &quot;profile-bound-limited&quot;</span></span></code></pre></div>
+<p>Both rows reach a search limit
+(<code>&quot;profile-bound-limited&quot;</code>). For <code>habA</code>, both
+limits are the edges of the search range, so neither is a confidence
+limit. For <code>habB</code>, only the lower limit is an edge of the
+range. The upper limit, 254 m, is a profile limit. A profile refits the
+other scales at every value, so it costs tens to hundreds of refits per
+value instead of one. <code>?profile_sigma</code> describes how each
+value is checked.</p>
+<blockquote>
+<p><strong>What this means for your study.</strong> When two landscape
+layers are correlated, check
+<code>profile_sigma(fit, method = &quot;profile&quot;)</code> before you report a
+scale. A slice can make a scale look well located when another layer
+could take over its role. Report every supported range, and say when the
+data do not separate the two scales.</p>
+</blockquote>
+</div>
+<div id="test-two-scales-for-one-layer" class="section level2" number="4.3">
+<h2><span class="header-section-number">4.3</span> Test two scales for
+one layer</h2>
+<p>One landscape layer can act at two scales at once. A habitat might
+raise counts where it surrounds a site and lower them where it dominates
+the wider landscape. Stuber and Fontaine (2019) found evidence of
+several important scales within a single land cover predictor for 33% of
+the 86 bird species they studied. To test for this, enter the layer
+twice under two names, so that each copy gets its own sigma and its own
+coefficient. In the example, the simulated counts rise with
+<code>habB</code> near each site (true sigma 25 m) and fall with it at a
+broader scale (true sigma 120 m).</p>
+<div class="sourceCode" id="cb10"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a>two <span class="ot">&lt;-</span> <span class="fu">c</span>(layers[[<span class="st">&quot;habB&quot;</span>]], layers[[<span class="st">&quot;habB&quot;</span>]])   <span class="co"># the same layer twice</span></span>
+<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a><span class="fu">names</span>(two) <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="st">&quot;hab_near&quot;</span>, <span class="st">&quot;hab_far&quot;</span>)          <span class="co"># one name for each scale</span></span>
+<span id="cb10-3"><a href="#cb10-3" tabindex="-1"></a></span>
+<span id="cb10-4"><a href="#cb10-4" tabindex="-1"></a>sim_2 <span class="ot">&lt;-</span> <span class="fu">sim_dat</span>(<span class="at">alpha =</span> <span class="fl">0.5</span>, <span class="at">beta =</span> <span class="fu">c</span>(<span class="fl">0.6</span>, <span class="sc">-</span><span class="fl">0.5</span>), <span class="at">kernel =</span> <span class="st">&quot;gaussian&quot;</span>,</span>
+<span id="cb10-5"><a href="#cb10-5" tabindex="-1"></a>                 <span class="at">sigma =</span> <span class="fu">c</span>(<span class="dv">25</span>, <span class="dv">120</span>), <span class="at">type =</span> <span class="st">&quot;count&quot;</span>, <span class="at">n_points =</span> <span class="dv">150</span>,</span>
+<span id="cb10-6"><a href="#cb10-6" tabindex="-1"></a>                 <span class="at">raster_stack =</span> two, <span class="at">max_D =</span> <span class="dv">500</span>, <span class="at">user_seed =</span> <span class="dv">7</span>)</span>
+<span id="cb10-7"><a href="#cb10-7" tabindex="-1"></a></span>
+<span id="cb10-8"><a href="#cb10-8" tabindex="-1"></a><span class="co"># Start the copies at different scales. With one shared start, the two</span></span>
+<span id="cb10-9"><a href="#cb10-9" tabindex="-1"></a><span class="co"># kernel means are identical and the model cannot tell the copies apart.</span></span>
+<span id="cb10-10"><a href="#cb10-10" tabindex="-1"></a>inputs_2 <span class="ot">&lt;-</span> <span class="fu">kernel_prep</span>(<span class="at">pts =</span> sim_2<span class="sc">$</span>pts, <span class="at">raster_stack =</span> two, <span class="at">max_D =</span> <span class="dv">500</span>,</span>
+<span id="cb10-11"><a href="#cb10-11" tabindex="-1"></a>                        <span class="at">kernel =</span> <span class="st">&quot;gaussian&quot;</span>, <span class="at">sigma =</span> <span class="fu">c</span>(<span class="dv">50</span>, <span class="dv">200</span>), <span class="at">bin =</span> <span class="cn">TRUE</span>,</span>
+<span id="cb10-12"><a href="#cb10-12" tabindex="-1"></a>                        <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb10-13"><a href="#cb10-13" tabindex="-1"></a>df_2    <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(<span class="at">y =</span> sim_2<span class="sc">$</span>df<span class="sc">$</span>y, inputs_2<span class="sc">$</span>kernel_dat)</span>
+<span id="cb10-14"><a href="#cb10-14" tabindex="-1"></a>start_2 <span class="ot">&lt;-</span> <span class="fu">glm</span>(y <span class="sc">~</span> hab_near <span class="sc">+</span> hab_far, <span class="at">family =</span> <span class="fu">poisson</span>(), <span class="at">data =</span> df_2)</span>
+<span id="cb10-15"><a href="#cb10-15" tabindex="-1"></a>fit_2   <span class="ot">&lt;-</span> <span class="fu">multiScale_optim</span>(start_2, inputs_2, <span class="at">backend =</span> <span class="st">&quot;profile_glm&quot;</span>,</span>
+<span id="cb10-16"><a href="#cb10-16" tabindex="-1"></a>                            <span class="at">par =</span> <span class="fu">c</span>(<span class="dv">50</span>, <span class="dv">200</span>) <span class="sc">/</span> <span class="dv">500</span>,   <span class="co"># starting sigma / max_D</span></span>
+<span id="cb10-17"><a href="#cb10-17" tabindex="-1"></a>                            <span class="at">n_cores =</span> <span class="dv">1</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb10-18"><a href="#cb10-18" tabindex="-1"></a>fit_2<span class="sc">$</span>scale_est   <span class="co"># sigma and SE, in meters</span></span>
+<span id="cb10-19"><a href="#cb10-19" tabindex="-1"></a><span class="co">#&gt;               Mean       SE</span></span>
+<span id="cb10-20"><a href="#cb10-20" tabindex="-1"></a><span class="co">#&gt; hab_near  26.14586 10.08175</span></span>
+<span id="cb10-21"><a href="#cb10-21" tabindex="-1"></a><span class="co">#&gt; hab_far  112.10328 57.65688</span></span></code></pre></div>
+<p><strong>How to read the output:</strong> The fit places
+<code>hab_near</code> at 26 m and <code>hab_far</code> at 112 m, close
+to the true 25 and 120 m. The <code>sigma</code> values in
+<code>kernel_prep()</code> set the starting columns of
+<code>start_2</code>, and <code>par</code> sets where the search begins.
+With one shared start, the copies hold identical values,
+<code>glm()</code> reports <code>NA</code> for one of them, and the
+search can stay where both scales are equal.</p>
+<p>Does the layer need a second scale? Fit the same model with one copy
+and compare the two by AICc.</p>
+<div class="sourceCode" id="cb11"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb11-1"><a href="#cb11-1" tabindex="-1"></a>inputs_1 <span class="ot">&lt;-</span> <span class="fu">kernel_prep</span>(<span class="at">pts =</span> sim_2<span class="sc">$</span>pts, <span class="at">raster_stack =</span> two[[<span class="st">&quot;hab_near&quot;</span>]],</span>
+<span id="cb11-2"><a href="#cb11-2" tabindex="-1"></a>                        <span class="at">max_D =</span> <span class="dv">500</span>, <span class="at">kernel =</span> <span class="st">&quot;gaussian&quot;</span>, <span class="at">bin =</span> <span class="cn">TRUE</span>,</span>
+<span id="cb11-3"><a href="#cb11-3" tabindex="-1"></a>                        <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb11-4"><a href="#cb11-4" tabindex="-1"></a>df_1    <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(<span class="at">y =</span> sim_2<span class="sc">$</span>df<span class="sc">$</span>y, inputs_1<span class="sc">$</span>kernel_dat)</span>
+<span id="cb11-5"><a href="#cb11-5" tabindex="-1"></a>start_1 <span class="ot">&lt;-</span> <span class="fu">glm</span>(y <span class="sc">~</span> hab_near, <span class="at">family =</span> <span class="fu">poisson</span>(), <span class="at">data =</span> df_1)</span>
+<span id="cb11-6"><a href="#cb11-6" tabindex="-1"></a>fit_1   <span class="ot">&lt;-</span> <span class="fu">multiScale_optim</span>(start_1, inputs_1, <span class="at">backend =</span> <span class="st">&quot;profile_glm&quot;</span>,</span>
+<span id="cb11-7"><a href="#cb11-7" tabindex="-1"></a>                            <span class="at">n_cores =</span> <span class="dv">1</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb11-8"><a href="#cb11-8" tabindex="-1"></a>tab_2 <span class="ot">&lt;-</span> <span class="fu">aic_tab</span>(<span class="fu">list</span>(fit_2, fit_1), <span class="at">mod_names =</span> <span class="fu">c</span>(<span class="st">&quot;Two scales&quot;</span>, <span class="st">&quot;One scale&quot;</span>))</span>
+<span id="cb11-9"><a href="#cb11-9" tabindex="-1"></a>tab_2</span>
+<span id="cb11-10"><a href="#cb11-10" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb11-11"><a href="#cb11-11" tabindex="-1"></a><span class="co">#&gt; Model selection based on AICc:</span></span>
+<span id="cb11-12"><a href="#cb11-12" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb11-13"><a href="#cb11-13" tabindex="-1"></a><span class="co">#&gt;            K   AICc Delta_AICc AICcWt Cum.Wt      LL</span></span>
+<span id="cb11-14"><a href="#cb11-14" tabindex="-1"></a><span class="co">#&gt; Two scales 5 480.52       0.00   0.98   0.98 -235.05</span></span>
+<span id="cb11-15"><a href="#cb11-15" tabindex="-1"></a><span class="co">#&gt; One scale  3 487.89       7.37   0.02   1.00 -240.86</span></span></code></pre></div>
+<p><strong>How to read the table:</strong> The two-scale model spends
+two more parameters, a second sigma and a second coefficient, and still
+ranks first, by 7.4 AICc units.</p>
+<div class="sourceCode" id="cb12"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" tabindex="-1"></a>pair_2 <span class="ot">&lt;-</span> <span class="fu">profile_sigma_pair</span>(fit_2, <span class="at">n_pts =</span> <span class="dv">10</span>, <span class="at">verbose =</span> <span class="cn">FALSE</span>)  <span class="co"># 11 x 11 grid</span></span>
+<span id="cb12-2"><a href="#cb12-2" tabindex="-1"></a><span class="fu">plot</span>(pair_2)</span></code></pre></div>
+<div class="float">
+<img role="img" aria-label="Joint likelihood of two scales for one layer. The surface is a mirror image across the diagonal, because swapping the two copies gives the same fit." src="data:image/png;base64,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" alt="Joint likelihood of two scales for one layer. The surface is a mirror image across the diagonal, because swapping the two copies gives the same fit." />
+<div class="figcaption"><strong><em>Joint likelihood of two scales for
+one layer. The surface is a mirror image across the diagonal, because
+swapping the two copies gives the same fit.</em></strong></div>
+</div>
+<div class="sourceCode" id="cb13"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb13-1"><a href="#cb13-1" tabindex="-1"></a>pair_2<span class="sc">$</span>cutoff                   <span class="co"># joint 95% cutoff, in log-likelihood units</span></span>
+<span id="cb13-2"><a href="#cb13-2" tabindex="-1"></a><span class="co">#&gt; [1] -238.0468</span></span>
+<span id="cb13-3"><a href="#cb13-3" tabindex="-1"></a><span class="sc">-</span>fit_1<span class="sc">$</span>optim_results<span class="sc">$</span>value      <span class="co"># best log-likelihood with one scale</span></span>
+<span id="cb13-4"><a href="#cb13-4" tabindex="-1"></a><span class="co">#&gt; [1] -240.8603</span></span>
+<span id="cb13-5"><a href="#cb13-5" tabindex="-1"></a>side <span class="ot">&lt;-</span> <span class="fu">subset</span>(pair_2<span class="sc">$</span>surface, supported <span class="sc">&amp;</span> hab_near <span class="sc">&lt;</span> hab_far)</span>
+<span id="cb13-6"><a href="#cb13-6" tabindex="-1"></a><span class="fu">range</span>(side<span class="sc">$</span>hab_far)             <span class="co"># supported broad scales on one side, in meters</span></span>
+<span id="cb13-7"><a href="#cb13-7" tabindex="-1"></a><span class="co">#&gt; [1]  36.84031 500.00000</span></span></code></pre></div>
+<p><strong>How to read the plot:</strong> Each axis is the sigma of one
+copy. Swapping the two copies, together with their coefficients, gives
+the same fit, so the surface is a mirror image across the diagonal. Read
+one side only, here the side where <code>hab_near</code> holds the
+smaller scale. The best one-scale fit reaches a log-likelihood of
+-240.9, below the joint cutoff of -238.0, so the data rule out a single
+scale. On this side, the broad scale is supported from 37 to 500 m, so
+the data show that a second scale exists but locate it only loosely.</p>
+<div class="sourceCode" id="cb14"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb14-1"><a href="#cb14-1" tabindex="-1"></a>sm_2 <span class="ot">&lt;-</span> <span class="fu">summary</span>(fit_2, <span class="at">profile =</span> <span class="cn">TRUE</span>)<span class="sc">$</span>opt_scale</span>
+<span id="cb14-2"><a href="#cb14-2" tabindex="-1"></a>sm_2[, <span class="fu">c</span>(<span class="st">&quot;Mean&quot;</span>, <span class="st">&quot;2.5%&quot;</span>, <span class="st">&quot;97.5%&quot;</span>)]   <span class="co"># profile-likelihood limits, in meters</span></span>
+<span id="cb14-3"><a href="#cb14-3" tabindex="-1"></a><span class="co">#&gt;               Mean     2.5%    97.5%</span></span>
+<span id="cb14-4"><a href="#cb14-4" tabindex="-1"></a><span class="co">#&gt; hab_near  26.14586 11.06462 336.5736</span></span>
+<span id="cb14-5"><a href="#cb14-5" tabindex="-1"></a><span class="co">#&gt; hab_far  112.10328 11.06462 336.5731</span></span></code></pre></div>
+<p><strong>How to read the output:</strong> Both rows have nearly the
+same limits, from about 11 to 337 m, because each copy’s profile lets
+the other copy take over its role. Neither interval describes a scale on
+its own.</p>
+<blockquote>
+<p><strong>What this means for your study.</strong> To test whether a
+layer acts at two scales, enter it twice under different names and start
+the copies apart, with <code>sigma</code> in <code>kernel_prep()</code>
+and <code>par</code> in <code>multiScale_optim()</code>. Keep the second
+scale when it improves AICc and the best one-scale fit falls below the
+joint cutoff from <code>profile_sigma_pair()</code>. Report the two
+scales from one side of the joint surface, not from each copy’s profile.
+Two copies of one layer are strongly correlated (0.86 here at the true
+scales), so expect broad supported regions and plan for many sites.</p>
+</blockquote>
+</div>
 </div>
 <div id="separate-an-expected-count-from-a-count-you-might-record" class="section level1" number="5">
 <h1><span class="header-section-number">5</span> Separate an expected
@@ -717,34 +945,34 @@ Because a single survey also carries observation noise, the count you
 record can fall well outside that interval. The Bayesian interface
 provides both quantities, and a stored fit to five years of counts shows
 the difference.</p>
-<div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a>annual <span class="ot">&lt;-</span> <span class="fu">readRDS</span>(<span class="fu">system.file</span>(<span class="st">&quot;extdata&quot;</span>, <span class="st">&quot;bayesian-annual-example.rds&quot;</span>,</span>
-<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a>                              <span class="at">package =</span> <span class="st">&quot;multiScaleR&quot;</span>))</span>
-<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a>bfit <span class="ot">&lt;-</span> annual<span class="sc">$</span>fits<span class="sc">$</span>pooled          <span class="co"># negative binomial fit, sampled earlier</span></span>
-<span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a></span>
-<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a><span class="co"># Three site-years to predict. Remove the response, which is not an input.</span></span>
-<span id="cb6-6"><a href="#cb6-6" tabindex="-1"></a>surveys <span class="ot">&lt;-</span> annual<span class="sc">$</span>data[<span class="dv">1</span><span class="sc">:</span><span class="dv">3</span>, ]</span>
-<span id="cb6-7"><a href="#cb6-7" tabindex="-1"></a>surveys<span class="sc">$</span>count <span class="ot">&lt;-</span> <span class="cn">NULL</span></span>
-<span id="cb6-8"><a href="#cb6-8" tabindex="-1"></a></span>
-<span id="cb6-9"><a href="#cb6-9" tabindex="-1"></a><span class="co"># Expected count: uncertainty about the mean only</span></span>
-<span id="cb6-10"><a href="#cb6-10" tabindex="-1"></a>expected <span class="ot">&lt;-</span> <span class="fu">predict</span>(bfit, surveys, <span class="at">kernel_inputs =</span> annual<span class="sc">$</span>inputs,</span>
-<span id="cb6-11"><a href="#cb6-11" tabindex="-1"></a>                    <span class="at">row_id =</span> <span class="st">&quot;site_year&quot;</span>, <span class="at">draws =</span> <span class="dv">400</span>)</span>
-<span id="cb6-12"><a href="#cb6-12" tabindex="-1"></a></span>
-<span id="cb6-13"><a href="#cb6-13" tabindex="-1"></a><span class="co"># Replicated counts: adds observation noise to every posterior draw</span></span>
-<span id="cb6-14"><a href="#cb6-14" tabindex="-1"></a>replicated <span class="ot">&lt;-</span> <span class="fu">simulate</span>(bfit, <span class="at">nsim =</span> <span class="dv">400</span>, <span class="at">seed =</span> <span class="dv">11</span>, <span class="at">newdata =</span> surveys,</span>
-<span id="cb6-15"><a href="#cb6-15" tabindex="-1"></a>                       <span class="at">kernel_inputs =</span> annual<span class="sc">$</span>inputs, <span class="at">row_id =</span> <span class="st">&quot;site_year&quot;</span>)</span>
-<span id="cb6-16"><a href="#cb6-16" tabindex="-1"></a>observed <span class="ot">&lt;-</span> <span class="fu">t</span>(<span class="fu">apply</span>(<span class="fu">as.matrix</span>(replicated), <span class="dv">1</span>, quantile,</span>
-<span id="cb6-17"><a href="#cb6-17" tabindex="-1"></a>                    <span class="at">probs =</span> <span class="fu">c</span>(<span class="fl">0.025</span>, <span class="fl">0.5</span>, <span class="fl">0.975</span>)))</span>
-<span id="cb6-18"><a href="#cb6-18" tabindex="-1"></a></span>
-<span id="cb6-19"><a href="#cb6-19" tabindex="-1"></a>both <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
-<span id="cb6-20"><a href="#cb6-20" tabindex="-1"></a>  <span class="at">site_year       =</span> expected<span class="sc">$</span>point_id,</span>
-<span id="cb6-21"><a href="#cb6-21" tabindex="-1"></a>  <span class="at">expected_median =</span> expected<span class="sc">$</span>median,</span>
-<span id="cb6-22"><a href="#cb6-22" tabindex="-1"></a>  <span class="at">expected_lower  =</span> expected<span class="sc">$</span>lower,  <span class="at">expected_upper =</span> expected<span class="sc">$</span>upper,</span>
-<span id="cb6-23"><a href="#cb6-23" tabindex="-1"></a>  <span class="at">observed_median =</span> observed[, <span class="dv">2</span>],</span>
-<span id="cb6-24"><a href="#cb6-24" tabindex="-1"></a>  <span class="at">observed_lower  =</span> observed[, <span class="dv">1</span>],   <span class="at">observed_upper =</span> observed[, <span class="dv">3</span>]</span>
-<span id="cb6-25"><a href="#cb6-25" tabindex="-1"></a>)</span>
-<span id="cb6-26"><a href="#cb6-26" tabindex="-1"></a>knitr<span class="sc">::</span><span class="fu">kable</span>(both, <span class="at">digits =</span> <span class="dv">1</span>, <span class="at">row.names =</span> <span class="cn">FALSE</span>,</span>
-<span id="cb6-27"><a href="#cb6-27" tabindex="-1"></a>             <span class="at">col.names =</span> <span class="fu">c</span>(<span class="st">&quot;Site and year&quot;</span>, <span class="st">&quot;Expected count&quot;</span>, <span class="st">&quot;Lower&quot;</span>, <span class="st">&quot;Upper&quot;</span>,</span>
-<span id="cb6-28"><a href="#cb6-28" tabindex="-1"></a>                           <span class="st">&quot;Recorded count&quot;</span>, <span class="st">&quot;Lower&quot;</span>, <span class="st">&quot;Upper&quot;</span>))</span></code></pre></div>
+<div class="sourceCode" id="cb15"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" tabindex="-1"></a>annual <span class="ot">&lt;-</span> <span class="fu">readRDS</span>(<span class="fu">system.file</span>(<span class="st">&quot;extdata&quot;</span>, <span class="st">&quot;bayesian-annual-example.rds&quot;</span>,</span>
+<span id="cb15-2"><a href="#cb15-2" tabindex="-1"></a>                              <span class="at">package =</span> <span class="st">&quot;multiScaleR&quot;</span>))</span>
+<span id="cb15-3"><a href="#cb15-3" tabindex="-1"></a>bfit <span class="ot">&lt;-</span> annual<span class="sc">$</span>fits<span class="sc">$</span>pooled          <span class="co"># negative binomial fit, sampled earlier</span></span>
+<span id="cb15-4"><a href="#cb15-4" tabindex="-1"></a></span>
+<span id="cb15-5"><a href="#cb15-5" tabindex="-1"></a><span class="co"># Three site-years to predict. Remove the response, which is not an input.</span></span>
+<span id="cb15-6"><a href="#cb15-6" tabindex="-1"></a>surveys <span class="ot">&lt;-</span> annual<span class="sc">$</span>data[<span class="dv">1</span><span class="sc">:</span><span class="dv">3</span>, ]</span>
+<span id="cb15-7"><a href="#cb15-7" tabindex="-1"></a>surveys<span class="sc">$</span>count <span class="ot">&lt;-</span> <span class="cn">NULL</span></span>
+<span id="cb15-8"><a href="#cb15-8" tabindex="-1"></a></span>
+<span id="cb15-9"><a href="#cb15-9" tabindex="-1"></a><span class="co"># Expected count: uncertainty about the mean only</span></span>
+<span id="cb15-10"><a href="#cb15-10" tabindex="-1"></a>expected <span class="ot">&lt;-</span> <span class="fu">predict</span>(bfit, surveys, <span class="at">kernel_inputs =</span> annual<span class="sc">$</span>inputs,</span>
+<span id="cb15-11"><a href="#cb15-11" tabindex="-1"></a>                    <span class="at">row_id =</span> <span class="st">&quot;site_year&quot;</span>, <span class="at">draws =</span> <span class="dv">400</span>)</span>
+<span id="cb15-12"><a href="#cb15-12" tabindex="-1"></a></span>
+<span id="cb15-13"><a href="#cb15-13" tabindex="-1"></a><span class="co"># Replicated counts: adds observation noise to every posterior draw</span></span>
+<span id="cb15-14"><a href="#cb15-14" tabindex="-1"></a>replicated <span class="ot">&lt;-</span> <span class="fu">simulate</span>(bfit, <span class="at">nsim =</span> <span class="dv">400</span>, <span class="at">seed =</span> <span class="dv">11</span>, <span class="at">newdata =</span> surveys,</span>
+<span id="cb15-15"><a href="#cb15-15" tabindex="-1"></a>                       <span class="at">kernel_inputs =</span> annual<span class="sc">$</span>inputs, <span class="at">row_id =</span> <span class="st">&quot;site_year&quot;</span>)</span>
+<span id="cb15-16"><a href="#cb15-16" tabindex="-1"></a>observed <span class="ot">&lt;-</span> <span class="fu">t</span>(<span class="fu">apply</span>(<span class="fu">as.matrix</span>(replicated), <span class="dv">1</span>, quantile,</span>
+<span id="cb15-17"><a href="#cb15-17" tabindex="-1"></a>                    <span class="at">probs =</span> <span class="fu">c</span>(<span class="fl">0.025</span>, <span class="fl">0.5</span>, <span class="fl">0.975</span>)))</span>
+<span id="cb15-18"><a href="#cb15-18" tabindex="-1"></a></span>
+<span id="cb15-19"><a href="#cb15-19" tabindex="-1"></a>both <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
+<span id="cb15-20"><a href="#cb15-20" tabindex="-1"></a>  <span class="at">site_year       =</span> expected<span class="sc">$</span>point_id,</span>
+<span id="cb15-21"><a href="#cb15-21" tabindex="-1"></a>  <span class="at">expected_median =</span> expected<span class="sc">$</span>median,</span>
+<span id="cb15-22"><a href="#cb15-22" tabindex="-1"></a>  <span class="at">expected_lower  =</span> expected<span class="sc">$</span>lower,  <span class="at">expected_upper =</span> expected<span class="sc">$</span>upper,</span>
+<span id="cb15-23"><a href="#cb15-23" tabindex="-1"></a>  <span class="at">observed_median =</span> observed[, <span class="dv">2</span>],</span>
+<span id="cb15-24"><a href="#cb15-24" tabindex="-1"></a>  <span class="at">observed_lower  =</span> observed[, <span class="dv">1</span>],   <span class="at">observed_upper =</span> observed[, <span class="dv">3</span>]</span>
+<span id="cb15-25"><a href="#cb15-25" tabindex="-1"></a>)</span>
+<span id="cb15-26"><a href="#cb15-26" tabindex="-1"></a>knitr<span class="sc">::</span><span class="fu">kable</span>(both, <span class="at">digits =</span> <span class="dv">1</span>, <span class="at">row.names =</span> <span class="cn">FALSE</span>,</span>
+<span id="cb15-27"><a href="#cb15-27" tabindex="-1"></a>             <span class="at">col.names =</span> <span class="fu">c</span>(<span class="st">&quot;Site and year&quot;</span>, <span class="st">&quot;Expected count&quot;</span>, <span class="st">&quot;Lower&quot;</span>, <span class="st">&quot;Upper&quot;</span>,</span>
+<span id="cb15-28"><a href="#cb15-28" tabindex="-1"></a>                           <span class="st">&quot;Recorded count&quot;</span>, <span class="st">&quot;Lower&quot;</span>, <span class="st">&quot;Upper&quot;</span>))</span></code></pre></div>
 <table>
 <colgroup>
 <col width="20%" />
@@ -803,11 +1031,11 @@ central 95% range of counts that a new survey could record. For s1_2021,
 the expected count lies between 1.8 and 5.4, yet a single survey could
 plausibly record anywhere from 0 to 9 animals.</p>
 <p>Each Bayesian prediction also carries a record of what it is.</p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a>record <span class="ot">&lt;-</span> <span class="fu">attr</span>(expected, <span class="st">&quot;prediction_contract&quot;</span>)</span>
-<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a>record<span class="sc">$</span>quantity                         <span class="co"># what the numbers describe</span></span>
-<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a><span class="co">#&gt; [1] &quot;expected_response&quot;</span></span>
-<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a>record<span class="sc">$</span>uncertainty<span class="sc">$</span>observation_noise    <span class="co"># FALSE: observation noise is left out</span></span>
-<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a><span class="co">#&gt; [1] FALSE</span></span></code></pre></div>
+<div class="sourceCode" id="cb16"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb16-1"><a href="#cb16-1" tabindex="-1"></a>record <span class="ot">&lt;-</span> <span class="fu">attr</span>(expected, <span class="st">&quot;prediction_contract&quot;</span>)</span>
+<span id="cb16-2"><a href="#cb16-2" tabindex="-1"></a>record<span class="sc">$</span>quantity                         <span class="co"># what the numbers describe</span></span>
+<span id="cb16-3"><a href="#cb16-3" tabindex="-1"></a><span class="co">#&gt; [1] &quot;expected_response&quot;</span></span>
+<span id="cb16-4"><a href="#cb16-4" tabindex="-1"></a>record<span class="sc">$</span>uncertainty<span class="sc">$</span>observation_noise    <span class="co"># FALSE: observation noise is left out</span></span>
+<span id="cb16-5"><a href="#cb16-5" tabindex="-1"></a><span class="co">#&gt; [1] FALSE</span></span></code></pre></div>
 <p><strong>How to read the output:</strong> <code>quantity</code> names
 what was predicted, and <code>observation_noise</code> states whether
 the scatter of individual counts is included. Check these two fields
@@ -876,8 +1104,9 @@ your question needs</h1>
 <td align="left">How far does the landscape effect extend?</td>
 <td align="left"><code>summary(fit)</code>, or
 <code>summary(fit, profile = TRUE)</code> for profile-likelihood limits.
-<code>scale_inference(fit)</code> scans the whole range for a one-scale
-negative binomial model</td>
+<code>profile_sigma(fit, method = &quot;profile&quot;)</code> draws the profile
+across the whole range, and <code>scale_inference(fit)</code> scans it
+for a one-scale negative binomial model</td>
 <td align="left">Uncertainty in sigma</td>
 <td align="left">Nothing relevant to this question</td>
 </tr>
@@ -1001,10 +1230,20 @@ units are a distance.</li>
 <li><strong>Support.</strong> A sigma estimate near <code>max_D</code>
 means the search stopped at the edge of the extracted landscape.
 Increase <code>max_D</code>, run <code>kernel_prep()</code> again, and
-refit before interpreting that scale.</li>
+refit before interpreting that scale. If the estimate follows the larger
+<code>max_D</code> outward, the likelihood may keep rising toward broad
+scales without a peak. “Choose max_D” in
+<code>?&quot;multiScaleR-kernels&quot;</code> explains what to report.</li>
 <li><strong>Location.</strong> A profile that reaches a search limit, or
 spans the whole range, means the data do not pin down the scale. Report
 the region, not a single distance.</li>
+<li><strong>Correlated layers.</strong> When two layers are correlated,
+a slice from <code>profile_sigma()</code> can make a scale look better
+located than it is. Use <code>method = &quot;profile&quot;</code>.</li>
+<li><strong>Two scales of one layer.</strong> Each copy’s profile
+interval spans both scales, because the copies can swap roles. Report
+the scales from one side of the <code>profile_sigma_pair()</code>
+surface.</li>
 <li><strong>Missing landscape.</strong> A buffer that lies inside the
 raster extent can still contain missing cells. Inspect the raster around
 points near gaps or edges.</li>
@@ -1020,33 +1259,45 @@ from the posterior uncertainty an interval reports. See
 </div>
 <div id="quick-reference" class="section level1" number="10">
 <h1><span class="header-section-number">10</span> Quick reference</h1>
-<div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="co"># 1. Fit with a backend that estimates scales and coefficients together</span></span>
-<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a>inputs <span class="ot">&lt;-</span> <span class="fu">kernel_prep</span>(pts, land_rast, <span class="at">max_D =</span> <span class="dv">1700</span>, <span class="at">kernel =</span> <span class="st">&quot;gaussian&quot;</span>,</span>
-<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a>                      <span class="at">bin =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a>start  <span class="ot">&lt;-</span> <span class="fu">glm</span>(counts <span class="sc">~</span> site <span class="sc">+</span> land1 <span class="sc">+</span> land2, <span class="at">family =</span> <span class="fu">poisson</span>(),</span>
-<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a>              <span class="at">data =</span> <span class="fu">data.frame</span>(landscape_counts, inputs<span class="sc">$</span>kernel_dat))</span>
-<span id="cb8-6"><a href="#cb8-6" tabindex="-1"></a>fit    <span class="ot">&lt;-</span> <span class="fu">multiScale_optim</span>(start, inputs, <span class="at">backend =</span> <span class="st">&quot;profile_glm&quot;</span>, <span class="at">n_cores =</span> <span class="dv">1</span>)</span>
-<span id="cb8-7"><a href="#cb8-7" tabindex="-1"></a><span class="fu">diagnostics</span>(fit)<span class="sc">$</span>profile_glm<span class="sc">$</span>uncertainty_available   <span class="co"># TRUE: joint intervals exist</span></span>
-<span id="cb8-8"><a href="#cb8-8" tabindex="-1"></a></span>
-<span id="cb8-9"><a href="#cb8-9" tabindex="-1"></a><span class="co"># 2. Scale of effect and its interval</span></span>
-<span id="cb8-10"><a href="#cb8-10" tabindex="-1"></a><span class="fu">summary</span>(fit)                   <span class="co"># sigma and effective distance, in map units</span></span>
-<span id="cb8-11"><a href="#cb8-11" tabindex="-1"></a><span class="fu">summary</span>(fit, <span class="at">profile =</span> <span class="cn">TRUE</span>)   <span class="co"># profile-likelihood limits for sigma</span></span>
-<span id="cb8-12"><a href="#cb8-12" tabindex="-1"></a></span>
-<span id="cb8-13"><a href="#cb8-13" tabindex="-1"></a><span class="co"># One-scale negative binomial fit: every supported region of sigma</span></span>
-<span id="cb8-14"><a href="#cb8-14" tabindex="-1"></a>scan <span class="ot">&lt;-</span> <span class="fu">scale_inference</span>(fit_nb, <span class="at">grid_points =</span> <span class="dv">21</span>)</span>
-<span id="cb8-15"><a href="#cb8-15" tabindex="-1"></a>scan<span class="sc">$</span>diagnostics<span class="sc">$</span>profile_status   <span class="co"># &quot;localized&quot;, &quot;disconnected&quot;, &quot;bound_limited&quot;, &quot;unresolved&quot;</span></span>
-<span id="cb8-16"><a href="#cb8-16" tabindex="-1"></a>scan<span class="sc">$</span>profile_set                  <span class="co"># supported regions, in map units</span></span>
-<span id="cb8-17"><a href="#cb8-17" tabindex="-1"></a></span>
-<span id="cb8-18"><a href="#cb8-18" tabindex="-1"></a><span class="co"># 3. Expected response with two kinds of interval</span></span>
-<span id="cb8-19"><a href="#cb8-19" tabindex="-1"></a><span class="fu">predict</span>(fit, <span class="at">interval =</span> <span class="st">&quot;confidence&quot;</span>, <span class="at">uncertainty =</span> <span class="st">&quot;conditional&quot;</span>)  <span class="co"># scales fixed</span></span>
-<span id="cb8-20"><a href="#cb8-20" tabindex="-1"></a><span class="fu">predict</span>(fit, <span class="at">interval =</span> <span class="st">&quot;confidence&quot;</span>, <span class="at">uncertainty =</span> <span class="st">&quot;joint&quot;</span>)        <span class="co"># scales uncertain</span></span>
-<span id="cb8-21"><a href="#cb8-21" tabindex="-1"></a></span>
-<span id="cb8-22"><a href="#cb8-22" tabindex="-1"></a><span class="co"># 4. Bayesian fit: expected response versus a count you might record</span></span>
-<span id="cb8-23"><a href="#cb8-23" tabindex="-1"></a><span class="fu">predict</span>(bfit, newdata, <span class="at">kernel_inputs =</span> new_inputs, <span class="at">row_id =</span> <span class="st">&quot;site_year&quot;</span>)</span>
-<span id="cb8-24"><a href="#cb8-24" tabindex="-1"></a><span class="fu">simulate</span>(bfit, <span class="at">nsim =</span> <span class="dv">400</span>, <span class="at">newdata =</span> newdata, <span class="at">kernel_inputs =</span> new_inputs,</span>
-<span id="cb8-25"><a href="#cb8-25" tabindex="-1"></a>         <span class="at">row_id =</span> <span class="st">&quot;site_year&quot;</span>)                     <span class="co"># adds observation noise</span></span>
-<span id="cb8-26"><a href="#cb8-26" tabindex="-1"></a><span class="fu">attr</span>(<span class="fu">predict</span>(bfit, newdata, <span class="at">kernel_inputs =</span> new_inputs, <span class="at">row_id =</span> <span class="st">&quot;site_year&quot;</span>),</span>
-<span id="cb8-27"><a href="#cb8-27" tabindex="-1"></a>     <span class="st">&quot;prediction_contract&quot;</span>)<span class="sc">$</span>quantity               <span class="co"># what the numbers describe</span></span></code></pre></div>
+<div class="sourceCode" id="cb17"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb17-1"><a href="#cb17-1" tabindex="-1"></a><span class="co"># 1. Fit with a backend that estimates scales and coefficients together</span></span>
+<span id="cb17-2"><a href="#cb17-2" tabindex="-1"></a>inputs <span class="ot">&lt;-</span> <span class="fu">kernel_prep</span>(pts, land_rast, <span class="at">max_D =</span> <span class="dv">1700</span>, <span class="at">kernel =</span> <span class="st">&quot;gaussian&quot;</span>,</span>
+<span id="cb17-3"><a href="#cb17-3" tabindex="-1"></a>                      <span class="at">bin =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb17-4"><a href="#cb17-4" tabindex="-1"></a>start  <span class="ot">&lt;-</span> <span class="fu">glm</span>(counts <span class="sc">~</span> site <span class="sc">+</span> land1 <span class="sc">+</span> land2, <span class="at">family =</span> <span class="fu">poisson</span>(),</span>
+<span id="cb17-5"><a href="#cb17-5" tabindex="-1"></a>              <span class="at">data =</span> <span class="fu">data.frame</span>(landscape_counts, inputs<span class="sc">$</span>kernel_dat))</span>
+<span id="cb17-6"><a href="#cb17-6" tabindex="-1"></a>fit    <span class="ot">&lt;-</span> <span class="fu">multiScale_optim</span>(start, inputs, <span class="at">backend =</span> <span class="st">&quot;profile_glm&quot;</span>, <span class="at">n_cores =</span> <span class="dv">1</span>)</span>
+<span id="cb17-7"><a href="#cb17-7" tabindex="-1"></a><span class="fu">diagnostics</span>(fit)<span class="sc">$</span>profile_glm<span class="sc">$</span>uncertainty_available   <span class="co"># TRUE: joint intervals exist</span></span>
+<span id="cb17-8"><a href="#cb17-8" tabindex="-1"></a></span>
+<span id="cb17-9"><a href="#cb17-9" tabindex="-1"></a><span class="co"># 2. Scale of effect and its interval</span></span>
+<span id="cb17-10"><a href="#cb17-10" tabindex="-1"></a><span class="fu">summary</span>(fit)                   <span class="co"># sigma and effective distance, in map units</span></span>
+<span id="cb17-11"><a href="#cb17-11" tabindex="-1"></a><span class="fu">summary</span>(fit, <span class="at">profile =</span> <span class="cn">TRUE</span>)   <span class="co"># profile-likelihood limits for sigma</span></span>
+<span id="cb17-12"><a href="#cb17-12" tabindex="-1"></a></span>
+<span id="cb17-13"><a href="#cb17-13" tabindex="-1"></a><span class="co"># Several scales: refit the other scales at each sigma (a profile, not a slice)</span></span>
+<span id="cb17-14"><a href="#cb17-14" tabindex="-1"></a>prof <span class="ot">&lt;-</span> <span class="fu">profile_sigma</span>(fit, <span class="at">method =</span> <span class="st">&quot;profile&quot;</span>, <span class="at">refine =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb17-15"><a href="#cb17-15" tabindex="-1"></a><span class="fu">plot</span>(prof)                      <span class="co"># dotted line: the 95% cutoff</span></span>
+<span id="cb17-16"><a href="#cb17-16" tabindex="-1"></a></span>
+<span id="cb17-17"><a href="#cb17-17" tabindex="-1"></a><span class="co"># One layer at two scales: enter it twice and start the copies apart</span></span>
+<span id="cb17-18"><a href="#cb17-18" tabindex="-1"></a>two    <span class="ot">&lt;-</span> <span class="fu">c</span>(hab, hab)</span>
+<span id="cb17-19"><a href="#cb17-19" tabindex="-1"></a><span class="fu">names</span>(two) <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="st">&quot;hab_near&quot;</span>, <span class="st">&quot;hab_far&quot;</span>)</span>
+<span id="cb17-20"><a href="#cb17-20" tabindex="-1"></a>inputs_2 <span class="ot">&lt;-</span> <span class="fu">kernel_prep</span>(pts, two, <span class="at">max_D =</span> <span class="dv">500</span>, <span class="at">sigma =</span> <span class="fu">c</span>(<span class="dv">50</span>, <span class="dv">200</span>), <span class="at">bin =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb17-21"><a href="#cb17-21" tabindex="-1"></a>fit_2  <span class="ot">&lt;-</span> <span class="fu">multiScale_optim</span>(start_2, inputs_2, <span class="at">backend =</span> <span class="st">&quot;profile_glm&quot;</span>,</span>
+<span id="cb17-22"><a href="#cb17-22" tabindex="-1"></a>                           <span class="at">par =</span> <span class="fu">c</span>(<span class="dv">50</span>, <span class="dv">200</span>) <span class="sc">/</span> <span class="dv">500</span>)   <span class="co"># starting sigma / max_D</span></span>
+<span id="cb17-23"><a href="#cb17-23" tabindex="-1"></a><span class="fu">plot</span>(<span class="fu">profile_sigma_pair</span>(fit_2))  <span class="co"># a mirror image: read one side of the diagonal</span></span>
+<span id="cb17-24"><a href="#cb17-24" tabindex="-1"></a></span>
+<span id="cb17-25"><a href="#cb17-25" tabindex="-1"></a><span class="co"># One-scale negative binomial fit: every supported region of sigma</span></span>
+<span id="cb17-26"><a href="#cb17-26" tabindex="-1"></a>scan <span class="ot">&lt;-</span> <span class="fu">scale_inference</span>(fit_nb, <span class="at">grid_points =</span> <span class="dv">21</span>)</span>
+<span id="cb17-27"><a href="#cb17-27" tabindex="-1"></a>scan<span class="sc">$</span>diagnostics<span class="sc">$</span>profile_status   <span class="co"># &quot;localized&quot;, &quot;disconnected&quot;, &quot;bound_limited&quot;, &quot;unresolved&quot;</span></span>
+<span id="cb17-28"><a href="#cb17-28" tabindex="-1"></a>scan<span class="sc">$</span>profile_set                  <span class="co"># supported regions, in map units</span></span>
+<span id="cb17-29"><a href="#cb17-29" tabindex="-1"></a></span>
+<span id="cb17-30"><a href="#cb17-30" tabindex="-1"></a><span class="co"># 3. Expected response with two kinds of interval</span></span>
+<span id="cb17-31"><a href="#cb17-31" tabindex="-1"></a><span class="fu">predict</span>(fit, <span class="at">interval =</span> <span class="st">&quot;confidence&quot;</span>, <span class="at">uncertainty =</span> <span class="st">&quot;conditional&quot;</span>)  <span class="co"># scales fixed</span></span>
+<span id="cb17-32"><a href="#cb17-32" tabindex="-1"></a><span class="fu">predict</span>(fit, <span class="at">interval =</span> <span class="st">&quot;confidence&quot;</span>, <span class="at">uncertainty =</span> <span class="st">&quot;joint&quot;</span>)        <span class="co"># scales uncertain</span></span>
+<span id="cb17-33"><a href="#cb17-33" tabindex="-1"></a></span>
+<span id="cb17-34"><a href="#cb17-34" tabindex="-1"></a><span class="co"># 4. Bayesian fit: expected response versus a count you might record</span></span>
+<span id="cb17-35"><a href="#cb17-35" tabindex="-1"></a><span class="fu">predict</span>(bfit, newdata, <span class="at">kernel_inputs =</span> new_inputs, <span class="at">row_id =</span> <span class="st">&quot;site_year&quot;</span>)</span>
+<span id="cb17-36"><a href="#cb17-36" tabindex="-1"></a><span class="fu">simulate</span>(bfit, <span class="at">nsim =</span> <span class="dv">400</span>, <span class="at">newdata =</span> newdata, <span class="at">kernel_inputs =</span> new_inputs,</span>
+<span id="cb17-37"><a href="#cb17-37" tabindex="-1"></a>         <span class="at">row_id =</span> <span class="st">&quot;site_year&quot;</span>)                     <span class="co"># adds observation noise</span></span>
+<span id="cb17-38"><a href="#cb17-38" tabindex="-1"></a><span class="fu">attr</span>(<span class="fu">predict</span>(bfit, newdata, <span class="at">kernel_inputs =</span> new_inputs, <span class="at">row_id =</span> <span class="st">&quot;site_year&quot;</span>),</span>
+<span id="cb17-39"><a href="#cb17-39" tabindex="-1"></a>     <span class="st">&quot;prediction_contract&quot;</span>)<span class="sc">$</span>quantity               <span class="co"># what the numbers describe</span></span></code></pre></div>
 <div id="summary-of-key-functions" class="section level2" number="10.1">
 <h2><span class="header-section-number">10.1</span> Summary of key
 functions</h2>
@@ -1076,6 +1327,16 @@ requires</td>
 <td align="left"><code>summary()</code>, <code>kernel_dist()</code></td>
 <td align="left">Report sigma and the effective distance with their
 intervals</td>
+</tr>
+<tr class="even">
+<td align="left"><code>profile_sigma()</code></td>
+<td align="left">Draw the likelihood across sigma for each covariate, as
+a slice or, with <code>method = &quot;profile&quot;</code>, a profile</td>
+</tr>
+<tr class="odd">
+<td align="left"><code>profile_sigma_pair()</code></td>
+<td align="left">Map the joint region of two scales, such as two copies
+of one layer (experimental)</td>
 </tr>
 <tr class="even">
 <td align="left"><code>scale_inference()</code></td>
@@ -1129,6 +1390,12 @@ numerical precision and faster approximations.</li>
 used in these vignettes.</li>
 </ul>
 </div>
+</div>
+<div id="references" class="section level1" number="11">
+<h1><span class="header-section-number">11</span> References</h1>
+<p>Stuber, E. F., &amp; Fontaine, J. J. (2019). How characteristic is
+the species characteristic selection scale? <em>Global Ecology and
+Biogeography</em>, 28(12), 1839–1854. <a href="https://doi.org/10.1111/geb.12998" class="uri">https://doi.org/10.1111/geb.12998</a></p>
 </div>
 
 

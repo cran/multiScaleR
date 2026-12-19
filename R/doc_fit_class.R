@@ -74,7 +74,10 @@
 #'   estimates, the starts and their convergence scores, the profile and joint
 #'   information matrices, identifiability diagnostics, and NB2 theta.
 #'   `uncertainty$available` says whether joint uncertainty passed its checks,
-#'   and `uncertainty$reasons` says why not. `opt_mod` and its coefficient
+#'   and `uncertainty$reasons` says why not.
+#'   `uncertainty$joint_available` is also `TRUE` when joint uncertainty holds
+#'   bounded kernel parameters fixed, and `uncertainty$joint_conditional_on`
+#'   names them. `opt_mod` and its coefficient
 #'   summary condition on the estimated kernel parameters. Use
 #'   [vcov.multiScaleR()] and [predict.multiScaleR()] for joint uncertainty.
 #' * `profile_fit` and `uncertainty` for `"conditional_logit"`, which keep
@@ -82,9 +85,13 @@
 #'   uncertainty is not available.
 #' * `mixed_fit` for `"joint_mixed"`: the kernel engine, log-scale estimates
 #'   and bounds in internal distance units, the independent starts, every start
-#'   outcome and warning, the selected start, and the variables prediction
-#'   needs. `uncertainty$available` is `FALSE`, and `next_run` and
-#'   `opt_context` are `NULL`.
+#'   outcome and warning, the selected start, and the variables that
+#'   prediction and profile refits need. `scale_est$SE` and the log-scale
+#'   Wald limits in `profile_scale_est` come from the selected start's joint Hessian, one
+#'   scale at a time. `uncertainty$available` is `FALSE` because coefficient
+#'   and prediction uncertainty still condition on the scales. `next_run` and
+#'   the `max_D` warning follow the analytic GLM backends, and `opt_context` is
+#'   `NULL`.
 #'
 #' [multiScaleR-fitting-methods] explains what each backend records and why
 #' uncertainty may be withheld.
@@ -103,6 +110,31 @@
 #' The *effective distance* converts sigma into the distance that contains a
 #' set proportion (by default 90 percent) of the kernel's total weight, which
 #' is usually the easiest number to report. See [multiScaleR-kernels].
+#'
+#' # Read intervals from a spatial-field fit
+#'
+#' For a `glmmTMB` model with a spatial field (see
+#' `vignette("v11-spatial-fields", package = "multiScaleR")`), the sigma `SE`
+#' and the Wald limits in `summary(fit)` are approximate. They come from the
+#' curvature of the log-likelihood at the estimate. The coefficient standard
+#' errors of `opt_mod` come from the native `glmmTMB` fit and condition on the
+#' estimated sigma, so they leave out its uncertainty. Wald intervals for the
+#' field SD and range, if you compute them, come from the final `glmmTMB` fit
+#' alone.
+#'
+#' A simulation study measured these intervals in one design: 100 fixed survey
+#' points, one landscape layer with a Gaussian kernel and a true sigma of
+#' 500 m, an exponential field independent of the covariates, and Poisson or
+#' binary responses (six scenarios, 200 data sets each). Nominal 95% Wald
+#' intervals held the true sigma in 85% to 92% of the data sets that returned
+#' one, the
+#' landscape coefficient in 82% to 92%, and the intercept in 70% to 92%. Binary
+#' fits returned no sigma interval in 81 of 400 data sets. Median estimates of
+#' the field SD and range fell below their true values in every scenario, and
+#' their Wald intervals were unavailable in 222 of 2,400 cases and had an
+#' infinite upper limit in 63 more. Coverage of profile limits, and for other
+#' landscapes, sample sizes, and fields correlated with the covariates, is
+#' unknown.
 #'
 #' # Functions that read the object
 #'
@@ -184,7 +216,19 @@ NULL
 #' * `binned`: when `bin = TRUE`, a list of distance-binned summaries
 #'   (representative bin distances and value and count matrices for each
 #'   covariate) that speed up the search. `NULL` when `bin = FALSE` or when no
-#'   covariate is a kernel-weighted mean.
+#'   covariate is a kernel-weighted mean. With `bin_domain = "envelope"` it
+#'   also holds `domain` and `breaks` (the bin edges, in distances divided by
+#'   `unit_conv`), `dsum` and `dcnt` (each point's sum of cell distances and
+#'   integer count of cells in each bin, points by bins), and `start` (each
+#'   point's unscaled kernel means at the starting scales, points by binned
+#'   covariates). Cross-validation uses them to rebuild training-only bins
+#'   without the cells.
+#' * `surface_binned`: when `bin = TRUE`, linearly binned power sums for
+#'   kernel-weighted surface metrics (`surface_var(weighted = TRUE)` with
+#'   `"sq"`, `"ssk"`, or `"sku"`) that speed up the refit search. Each cell's
+#'   centered value powers are split between the two nearest distance nodes.
+#'   `NULL` when `bin = FALSE`, when `kernel = "fixed"`, or when no covariate is
+#'   such a metric. The cell-level data stay stored.
 #' * `cell_data_stored`: `FALSE` only in lean mode
 #'   (`store_cell_data = FALSE`), when `d_list` and `raw_cov` were dropped.
 #' * `scl_params`: named list with `mean` and `sd`, the centering and scaling
@@ -194,8 +238,10 @@ NULL
 #'
 #' Lean mode keeps only the binned summaries. It works only when every
 #' covariate is a kernel-weighted mean, because landscape and surface metrics
-#' need the cell-level data. Printing the object reports the number of points
-#' and covariates, the kernel, the binning, and the distance bounds.
+#' need the cell-level data. A lean object can be cross-validated only when it
+#' was prepared with `bin_domain = "envelope"`. Printing the object reports
+#' the number of points and covariates, the kernel, the binning, and the
+#' distance bounds.
 #'
 #' @seealso [kernel_prep()], [kernel_prep_by_group()], [msr_vars()],
 #'   [multiScaleR-class], and

@@ -389,6 +389,7 @@ field</a></li>
 <li><a href="#summary-of-key-functions" id="toc-summary-of-key-functions"><span class="toc-section-number">9.1</span> Summary of key functions</a></li>
 <li><a href="#see-also" id="toc-see-also"><span class="toc-section-number">9.2</span> See also</a></li>
 </ul></li>
+<li><a href="#references" id="toc-references"><span class="toc-section-number">10</span> References</a></li>
 </ul>
 </div>
 
@@ -662,6 +663,18 @@ the predicted mean. The negative log score judges the whole predicted
 distribution, so it also penalizes a model that is too confident. A
 score means little alone and becomes useful when you compare
 candidates.</p>
+<p>For a Gaussian response, <code>cross_validate()</code> and
+<code>cross_validate_glm()</code> record only <code>rmse</code> and
+<code>mae</code> unless you ask for the log score with
+<code>metrics = c(&quot;rmse&quot;, &quot;mae&quot;, &quot;neg_log_score&quot;)</code>. Each fold then
+scores its held-out rows with a normal density whose standard deviation
+comes from that fold’s training fit, so the score judges the spread of
+the response as well as its mean. Compare such scores only with other
+Gaussian results. The choice of score can matter for the scale of effect
+itself. In multiscale occupancy models of King Rails, choosing models by
+their out-of-sample log score gave sizable gains in held-out prediction
+over choosing them by DIC or WAIC, which often picked covariates and
+scales of effect that predicted poorly (Stevens and Conway 2019).</p>
 <p>The result also stores what each fold estimated.</p>
 <div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="co"># Sigma (m) estimated from the analysis rows of each fold</span></span>
 <span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a><span class="fu">round</span>(<span class="fu">t</span>(<span class="fu">sapply</span>(cv<span class="sc">$</span>training, <span class="cf">function</span>(fold) {</span>
@@ -847,17 +860,18 @@ transform the full data set beforehand.</p>
 <span id="cb14-17"><a href="#cb14-17" tabindex="-1"></a><span class="fu">cv_tab</span>(<span class="fu">list</span>(<span class="at">linear =</span> cv, <span class="at">curved =</span> curve_cv),</span>
 <span id="cb14-18"><a href="#cb14-18" tabindex="-1"></a>       <span class="at">metric =</span> <span class="st">&quot;rmse&quot;</span>)[, <span class="fu">c</span>(<span class="st">&quot;Modnames&quot;</span>, <span class="st">&quot;Rank&quot;</span>, <span class="st">&quot;Score&quot;</span>, <span class="st">&quot;Delta&quot;</span>)]</span>
 <span id="cb14-19"><a href="#cb14-19" tabindex="-1"></a><span class="co">#&gt;   Modnames Rank    Score     Delta</span></span>
-<span id="cb14-20"><a href="#cb14-20" tabindex="-1"></a><span class="co">#&gt; 1   curved    1 1.502297 0.0000000</span></span>
-<span id="cb14-21"><a href="#cb14-21" tabindex="-1"></a><span class="co">#&gt; 2   linear    2 1.620410 0.1181136</span></span></code></pre></div>
+<span id="cb14-20"><a href="#cb14-20" tabindex="-1"></a><span class="co">#&gt; 1   curved    1 1.502206 0.0000000</span></span>
+<span id="cb14-21"><a href="#cb14-21" tabindex="-1"></a><span class="co">#&gt; 2   linear    2 1.620410 0.1182046</span></span></code></pre></div>
 <p><strong>How to read this output:</strong> The first run fails in
-every fold. The default backend accepts a spline only when you fix its
-<code>knots</code> and <code>Boundary.knots</code> in the formula, and
-the <code>errors</code> element says so. With
-<code>backend = &quot;refit&quot;</code> all folds finish, and the curved model
-ranks first by 0.12 animals per survey. The counts were simulated with a
-straight-line effect of <code>land1</code> on the log scale, so a gap
-this small, from three folds of one data set, is weak evidence for
-curvature. <code>?cross_validate</code> describes the backends.</p>
+every fold and warns, quoting the reason. The default backend accepts a
+spline only when you fix its <code>knots</code> and
+<code>Boundary.knots</code> in the formula, and the <code>errors</code>
+element records this for each fold. With <code>backend = &quot;refit&quot;</code>
+all folds finish, and the curved model ranks first by 0.12 animals per
+survey. The counts were simulated with a straight-line effect of
+<code>land1</code> on the log scale, so a gap this small, from three
+folds of one data set, is weak evidence for curvature.
+<code>?cross_validate</code> describes the backends.</p>
 </div>
 <div id="overdispersed-counts-and-positive-responses" class="section level2" number="8.2">
 <h2><span class="header-section-number">8.2</span> Overdispersed counts
@@ -1273,6 +1287,12 @@ refits.</li>
 used in these vignettes.</li>
 </ul>
 </div>
+</div>
+<div id="references" class="section level1" number="10">
+<h1><span class="header-section-number">10</span> References</h1>
+<p>Stevens, B. S., &amp; Conway, C. J. (2019). Predicting species
+distributions: unifying model selection and scale optimization for
+multi-scale occupancy models. <em>Ecosphere</em>, 10(5), e02748. <a href="https://doi.org/10.1002/ecs2.2748" class="uri">https://doi.org/10.1002/ecs2.2748</a></p>
 </div>
 
 

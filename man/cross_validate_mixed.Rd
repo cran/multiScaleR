@@ -28,7 +28,7 @@ column, or \code{cbind(successes, failures)} for grouped binomial data with
 positive trial counts.}
 
 \item{data}{Raw data frame with unique row names. The names identify rows
-in the split plan and, if supplied, in the prepared raw-cell buffers.}
+in the split plan and, if supplied, in \code{kernel_inputs}.}
 
 \item{folds}{Named list of explicit analysis and assessment row-ID splits.
 Use \code{\link[=grouped_cv_folds]{grouped_cv_folds()}} or \code{\link[=spatial_cv_folds]{spatial_cv_folds()}} to hold out entire
@@ -46,9 +46,17 @@ fitted distribution of group effects. \code{"existing_group"} predicts new
 observations of groups seen in training, so every assessment group must
 have analysis rows in that split, and its prediction conditions on them.}
 
-\item{kernel_inputs}{Optional raw-cell \code{multiScaleR_data} object for
-estimating the scales of effect from the analysis rows by native refits.
-The default \code{NULL} fits the supplied formula without scale optimization.}
+\item{kernel_inputs}{Optional \code{multiScaleR_data} object from
+\code{\link[=kernel_prep]{kernel_prep()}} or \code{\link[=kernel_prep_by_group]{kernel_prep_by_group()}} for estimating the scales of
+effect from the analysis rows by native refits. Every fold rebuilds its
+covariates, either from the cell-level distances and values
+(\code{store_cell_data = TRUE}, the default) or, for a lean object
+(\code{store_cell_data = FALSE}), from bins prepared with
+\code{bin_domain = "envelope"}. Both give the same results, to rounding error.
+Other lean objects are rejected, and lean objects cannot use
+\code{radius_grid}. The default \code{NULL} fits the supplied formula without scale
+optimization. A fitted \code{multiScaleR} object also works, in which case its
+stored inputs are reused, not its fitted scales.}
 
 \item{optim_args}{Named list of extra serial \code{\link[=multiScale_optim]{multiScale_optim()}}
 controls. Use only with \code{kernel_inputs}. \code{profile_control} and the
@@ -80,7 +88,9 @@ scores, \code{predictions} the integrated response mean of each held-out row,
 \code{joint_scores} the joint log score of each held-out group, and
 \code{training} the coefficients, random-effect covariance, dispersion, and
 any fitted scales of each fold. Compact \code{selection_records} are always
-kept. A failed fold makes the pooled scores \code{NA}. The mixed model
+kept. A failed fold makes the pooled scores \code{NA}, its stage and message
+are kept in \code{errors}, and the function gives one warning with the number
+of failed folds and their first distinct reasons. The mixed model
 section of \link[=multiScaleR_cv-class]{multiScaleR_cv} describes every element.
 }
 \description{

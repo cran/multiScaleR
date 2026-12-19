@@ -133,6 +133,17 @@ first <- data.frame(steps[1:5, c("step_id", "case_", "sl_km")],
                     score       = round(p_risk[1:5], 2))
 first
 
+## ----map, fig.cap = "***Relative selection score for forest at the estimated sigma, with step length held at 0.***"----
+# Smoothed, standardized forest plus constant sl_km and step_id layers
+map_stack <- kernel_scale.raster(forest, multiScaleR = opt,
+                                 scale_center = TRUE, verbose = FALSE)
+names(map_stack)
+
+# exp(linear predictor) with no centering: a relative selection score
+rss_map <- terra::predict(map_stack, opt$opt_mod,
+                          type = "risk", reference = "zero", na.rm = TRUE)
+plot(rss_map)
+
 ## ----cross-validate-----------------------------------------------------------
 # Four folds. All rows of a choice set stay together
 folds <- grouped_cv_folds(df$step_id, k = 4)

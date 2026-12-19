@@ -90,18 +90,23 @@
   glm_control <- do.call(stats::glm.control, glm_control)
   covariates <- if ("." %in% all.vars(formula)) spatial else intersect(spatial, all.vars(formula))
   if (!is.null(inputs)) {
-    if (!inherits(inputs, "multiScaleR_data") || !is.list(inputs$raw_cov) || !is.list(inputs$d_list) ||
-        length(inputs$raw_cov) != nrow(inputs$kernel_dat) || length(inputs$d_list) != nrow(inputs$kernel_dat) ||
+    # Lean inputs replace the cells with envelope bins (see .msr_cv_bins()).
+    lean <- .msr_cv_lean_guard(inputs, optim_args)
+    if (!inherits(inputs, "multiScaleR_data") ||
+        (!lean && (!is.list(inputs$raw_cov) || !is.list(inputs$d_list) ||
+          length(inputs$raw_cov) != nrow(inputs$kernel_dat) ||
+          length(inputs$d_list) != nrow(inputs$kernel_dat))) ||
         !.msr_valid_observation_ids(rownames(inputs$kernel_dat), nrow(inputs$kernel_dat)) ||
         !setequal(ids, rownames(inputs$kernel_dat)) || !length(covariates) ||
         !any(inputs$scale_vars$optimize[match(covariates, spatial)]))
-      stop("Spatial CV requires matching raw-cell inputs and an optimized formula predictor.", call. = FALSE)
+      stop("Spatial CV requires kernel_prep() inputs (or the fitted model that holds them) whose row IDs match the data, with stored cell-level inputs (store_cell_data = TRUE) or lean envelope bins (bin_domain = \"envelope\"), and an optimized formula predictor.", call. = FALSE)
     if (!is.null(inputs$raster_group) && (!is.character(inputs$raster_group) ||
         !identical(names(inputs$raster_group), rownames(inputs$kernel_dat)) ||
         anyNA(inputs$raster_group) || any(!nzchar(inputs$raster_group))))
       stop("raster_group must align exactly with prepared row IDs.", call. = FALSE)
     if ((family == "Gamma" || !is.null(theta)) && backend != "refit")
       stop("Gamma and fixed-theta NB2 scale fits require backend = 'refit'; analytic NB backends estimate theta.", call. = FALSE)
+    .msr_cv_analytic_admission(inputs, covariates, backend)
     allowed <- setdiff(names(formals(multiScale_optim)), c("fitted_mod", "kernel_inputs", "join_by", "n_cores", "PSOCK", "refit_fn", "backend", "verbose"))
     if (!is.list(optim_args) || (length(optim_args) && (is.null(names(optim_args)) || anyNA(names(optim_args)) ||
         anyDuplicated(names(optim_args)) || any(!names(optim_args) %in% allowed))) ||
@@ -153,12 +158,22 @@
       initial <- .msr_cv_distribution_fit(formula, training, weights[ai], glm_control, initializer)
       fit <- initial
       output$training[[name]]$initial_coefficients <- stats::coef(initial)
-      output$training[[name]]$initial_distribution <- .msr_cv_distribution_parameters(initial, initializer)
+      # Without spatial inputs the initial GLM is the training fit, so it must
+      # pass the full check. With them it only seeds the scale search at the
+      # kernel_prep() sigma: MASS::glm.nb() theta warnings there (iteration or
+      # alternation limit) do not bear on the fitted model, which passes the
+      # same check at stage "training_identity". Its record is then NULL.
+      output$training[[name]]["initial_distribution"] <- list(if (is.null(inputs))
+        .msr_cv_distribution_parameters(initial, initializer) else
+          tryCatch(.msr_cv_distribution_parameters(initial, initializer),
+                   error = function(e) NULL))
       if (!is.null(inputs)) {
         stage <- "scale_fit"; fit <- NULL
         fit <- do.call(multiScale_optim, c(list(fitted_mod = initial, kernel_inputs = train, n_cores = 1L,
           backend = backend, verbose = FALSE), optim_args))
-        if (!identical(as.integer(fit$optim_results$convergence), 0L)) stop("Training scale optimizer did not converge.")
+        if (!identical(as.integer(fit$optim_results$convergence), 0L))
+          stop(.msr_cv_convergence_message("Training scale optimizer did not converge.",
+            train, covariates, optim_args))
         output$training[[name]] <- c(output$training[[name]], list(fitted_normalization = fit$scl_params,
           coefficients = stats::coef(fit$opt_mod), scale_est = fit$scale_est, shape_est = fit$shape_est,
           optimizer = fit$optim_results[c("par", "value", "convergence", "message")], start_results = fit$profile_fit$start_results))

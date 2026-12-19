@@ -20,7 +20,8 @@ over scales, chosen with its \code{backend} argument. See
 \link{multiScaleR-fitting-methods}.
 \item \strong{Binned inputs}: distance-binned summaries that \code{\link[=kernel_prep]{kernel_prep()}} stores
 when \code{bin = TRUE} (the default). They let the search compute
-kernel-weighted means without visiting every cell, which is much faster.
+kernel-weighted means, and kernel-weighted surface metrics other than
+\code{"sa"}, without visiting every cell, which is much faster.
 \item \strong{Buffer}: the set of raster cells within \code{max_D} of a survey point. Only
 these cells contribute to the point's kernel-weighted covariates.
 \item \strong{Choice set}: in a step-selection model, one used step together with
@@ -85,8 +86,10 @@ distribution (a posterior, or the integral over random effects) as
 Gaussian around its peak. See
 \code{vignette("v15-bayesian-computation", package = "multiScaleR")}.
 \item \strong{Lean mode}: preparing inputs with \code{store_cell_data = FALSE}, which
-keeps only the binned summaries to save memory. It works only when every
-covariate is a kernel-weighted mean.
+keeps only the binned summaries to save memory. Each point's cells are
+binned as they are read, so preparation is also faster. It works only
+when every covariate is a kernel-weighted mean. Cross-validation of lean
+inputs also needs \code{bin_domain = "envelope"} in \code{\link[=kernel_prep]{kernel_prep()}}.
 \item \strong{Link scale and response scale}: a generalized linear model works on
 the link scale (for example log counts or log odds) and reports
 predictions on the response scale (counts or probabilities) after
@@ -105,7 +108,8 @@ parameters given the data and the priors. See \code{\link[=multiScale_bayes]{mul
 \item \strong{Profile likelihood}: the log-likelihood as a function of one parameter,
 with every other parameter re-estimated at each value. Profile-likelihood
 intervals follow the shape of the likelihood instead of assuming it is
-symmetric. See \code{\link[=profile_sigma]{profile_sigma()}}.
+symmetric. See \code{summary(fit, profile = TRUE)}, and \code{\link[=profile_sigma]{profile_sigma()}} with
+\code{method = "profile"}.
 \item \strong{Scale of effect}: the distance over which a landscape variable
 influences the response. multiScaleR estimates it as the sigma of a
 kernel, which \code{\link[=kernel_dist]{kernel_dist()}} converts to an effective distance.

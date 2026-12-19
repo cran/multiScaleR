@@ -8,7 +8,10 @@
 
 
 .max_distance_diagnostic <- function(scale_D, max_D) {
-  est_D <- scale_D[, 1]
+  # `kernel_dist()` returns a data frame whose row names are the covariates.
+  # Extracting a data frame column drops the row names, which left
+  # `variables` empty, so the warning could not name the covariate.
+  est_D <- stats::setNames(scale_D[, 1], rownames(scale_D))
   ratio <- max_D / est_D
   triggered <- ratio < 2
 
@@ -25,6 +28,41 @@
 }
 
 
+# Warn when a user-supplied refit start lies outside the search box.
+# L-BFGS-B moves such a start to the nearest bound without a message, so a
+# sigma given in map units instead of sigma / max_D silently starts the search
+# at max_D. The analytic backends already stop on out-of-range starts.
+#
+# `par`, `lower`, `upper`, `labels`, and `is_shape` are parallel vectors over
+# the checked positions; `unit_conv` is `kernel_inputs$unit_conv` (max_D).
+.msr_par_range_warning <- function(par, lower, upper, labels, is_shape,
+                                   unit_conv) {
+  outside <- which(is.finite(par) & (par < lower | par > upper))
+  if (!length(outside)) return(invisible(NULL))
+  fmt <- function(x) format(signif(x, 4), trim = TRUE)
+
+  rules <- character()
+  if (any(!is_shape[outside])) {
+    s <- which(!is_shape)[1]
+    rules <- c(rules, sprintf(paste(
+      "Each sigma in `par` is sigma / max_D and must lie in [%s, %s],",
+      "from min_D to max_D. Divide a sigma in map units by max_D (%s)."),
+      fmt(lower[s]), fmt(upper[s]), fmt(unit_conv)))
+  }
+  if (any(is_shape[outside])) {
+    s <- which(is_shape)[1]
+    rules <- c(rules, sprintf(
+      "Each exponential-power shape in `par` must lie in [%s, %s].",
+      fmt(lower[s]), fmt(upper[s])))
+  }
+  warning(paste0(
+    "`par` is outside the search range for: ",
+    paste0(labels[outside], " (", fmt(par[outside]), ")", collapse = ", "),
+    ". ", paste(rules, collapse = " "),
+    " The search starts from the nearest bound instead."), call. = FALSE)
+}
+
+
 # Flag a refit search that never left its starting values.
 #
 # L-BFGS-B stops after one evaluation when its finite-difference gradient is
@@ -37,24 +75,44 @@
 # an irregular refit objective. Either way the fit reports its starting values
 # as estimates, so the user must be told.
 # A start on a bound is excluded, because a zero projected gradient there is
-# a legitimate stop. A user-supplied or screened start that survives a line
-# search may already be an optimum, so only a zero-step stop flags it. The
-# fixed default start is never a plausible optimum. Returns NULL when the
-# search moved.
+# a legitimate stop. A user-supplied, screened, or grid start that survives a
+# line search may already be an optimum, so a returned start alone does not
+# flag it. The fixed default start is never a plausible optimum.
+#
+# Refits that fail next to the start also freeze the search, for any start.
+# A failed refit returns the penalty, so one failed finite-difference neighbor
+# gives a gradient component of order 1e62. No step can then meet the line
+# search's sufficient-decrease test, and L-BFGS-B returns the start after about
+# 20 trials with code 52. The Hessian at the returned point then contains a
+# failed refit (`curvature_status`, the status from .msr_refit_hessian_se()
+# before any bound rewrite). A search that failed (nonzero code) and has no
+# usable curvature at its returned start is flagged too. A supplied start that
+# is already the optimum returns with usable curvature and stays unflagged.
+# Returns NULL when the search moved. `grid = TRUE` marks a start chosen by
+# start_strategy = "grid", which is also reported as screened.
 .msr_start_stall_diagnostic <- function(opt_results, start, lower, upper,
                                         unit_conv, covariates, hard_only,
                                         screened, default_start = FALSE,
-                                        penalty = 1e6^10) {
+                                        penalty = 1e6^10, grid = FALSE,
+                                        curvature_status = NULL) {
   evals <- opt_results$counts[[1L]]
-  stalled <- identical(as.numeric(opt_results$par), as.numeric(start)) &&
-    all(start > lower & start < upper) &&
-    (isTRUE(evals <= 1L) || isTRUE(default_start))
+  returned_start <- identical(as.numeric(opt_results$par), as.numeric(start)) &&
+    all(start > lower & start < upper)
+  if (!returned_start) return(NULL)
+  failed_near <- identical(curvature_status, "hessian_includes_failed_refit")
+  search_failed <- !is.null(opt_results$convergence) &&
+    isTRUE(opt_results$convergence != 0L)
+  stalled <- isTRUE(evals <= 1L) || isTRUE(default_start) || failed_near ||
+    (search_failed && !is.null(curvature_status) &&
+       !identical(curvature_status, "available"))
   if (!stalled) return(NULL)
 
   n_covs <- length(covariates)
   start_sigma <- stats::setNames(start[seq_len(n_covs)] * unit_conv, covariates)
   reason <- if (isTRUE(opt_results$value >= penalty)) {
     "refit_failed"
+  } else if (failed_near) {
+    "refit_failed_near_start"
   } else if (isTRUE(hard_only)) {
     "hard_radius"
   } else {
@@ -67,6 +125,26 @@
       "starting model converged. A glmmTMB model with a non-positive-definite ",
       "Hessian has no log-likelihood, so refit it with explicit `start` values ",
       "and run multiScale_optim() again.")
+  } else if (reason == "refit_failed_near_start") {
+    paste0(
+      "The optimizer returned its starting values. Model refits next to them ",
+      "gave no finite log-likelihood, so the search could not take a step. The ",
+      "reported scales are the starting values, not estimates, and their ",
+      "standard errors are withheld. This usually means a variance component ",
+      "or a dispersion parameter sits at its boundary (a glmmTMB model with a ",
+      "non-positive-definite Hessian has no log-likelihood). Simplify the ",
+      "model, for example by dropping a random effect whose variance is near ",
+      "zero or by fitting a Poisson model when the negative binomial ",
+      "dispersion is very large, and run multiScale_optim() again.")
+  } else if (isTRUE(grid)) {
+    paste0(
+      "The final search did not move from the grid start, so the estimates ",
+      "are the best grid point rather than a local optimum. ",
+      if (reason == "hard_radius") paste0(
+        "Every optimized scale is a hard radius, whose likelihood changes in ",
+        "steps. Use start_strategy = \"screen\" or compare fits from several ",
+        "`par` values.") else
+        "Compare fits from several `par` values.")
   } else if (screened) {
     paste0(
       "The final search did not move from the screened start, so the ",
@@ -90,7 +168,7 @@
   list(code = "start_stall",
        triggered = TRUE,
        reason = reason,
-       screened = isTRUE(screened),
+       screened = isTRUE(screened) || isTRUE(grid),
        start = start_sigma,
        function_evaluations = evals,
        message = message)
@@ -149,8 +227,16 @@
                   logical(1))
   flags <- names(flags)[flags]
 
+  # After a stall the "optimized" values are the starting values, and reusing
+  # them as `par` repeats the stall. The values stay in the list so callers
+  # that read them keep working.
   action <- if (length(flags) == 0) {
     "Use the optimized parameters as efficient starting values if refitting."
+  } else if ("start_stall" %in% flags) {
+    paste0("The search returned its starting values, so do not reuse them as ",
+           "`par`. Address the start_stall diagnostic first (see ",
+           "diagnostics(fit)$start_stall), then refit with par = NULL or ",
+           "different starting values.")
   } else {
     "Refit from the optimized parameters and address the flagged diagnostics."
   }
@@ -178,7 +264,12 @@
     return(rep(lower, max(1, n)))
   }
 
-  exp(seq(log(lower), log(upper), length.out = n))
+  out <- exp(seq(log(lower), log(upper), length.out = n))
+  # exp(log(x)) can differ from x in the last bit. Keep the end values equal
+  # to the bounds, so a start chosen there counts as a start on a bound (see
+  # .msr_start_stall_diagnostic()).
+  out[c(1L, n)] <- c(lower, upper)
+  out
 }
 
 
@@ -267,7 +358,11 @@
                                  screen_jitter_sd,
                                  n_cores,
                                  PSOCK,
-                                 verbose) {
+                                 verbose,
+                                 probe_value = NULL) {
+  # `probe_value` is the main session's objective value at `par`, from the
+  # probe in multiScale_optim(). The parallel workers must reproduce it.
+  probe_par <- par
   if (isTRUE(verbose)) {
     cat("Prescreening starting values with log-spaced sigma scans.\n")
   }
@@ -361,18 +456,22 @@
     }
     on.exit(.msr_stop_cluster(cl), add = TRUE)
     cluster_prep(fitted_mod, cl)
+    # Send each worker the fields the screening refits read, once, and stop
+    # here if a worker cannot reproduce the main session's objective. Each
+    # screening task then carries only its start and the search settings.
+    .msr_prepare_workers(cl,
+                         payload = .msr_worker_payload(kernel_inputs, join_by,
+                                                       opt_context),
+                         probe_par = probe_par,
+                         probe_value = probe_value)
 
     screened_try <- try(
       parLapply(
         cl = cl,
         X = candidates,
-        fun = .msr_screen_run,
+        fun = .msr_worker_screen,
         lwr = lwr,
         uppr = uppr,
-        fitted_mod = fitted_mod,
-        kernel_inputs = kernel_inputs,
-        join_by = join_by,
-        opt_context = opt_context,
         screen_maxit = screen_maxit
       ),
       silent = TRUE
@@ -423,7 +522,20 @@
 #'   include `lm`, `glm`, `gls` (nlme), and `unmarkedFit` (unmarked). Many
 #'   other model classes also work through `stats::update()` or a custom
 #'   `refit_fn`. A predictor cannot be named `"x"`, which is reserved for
-#'   internal coordinate data.
+#'   internal coordinate data. Fit the model with `data =` naming a data frame
+#'   that holds every model variable. The refit replays the model's fitting
+#'   call in the environment where the model was fitted: the workspace for a
+#'   model fitted at top level, or the frame of the function or `lapply()`
+#'   that fitted it. Names in the call therefore find the objects they found
+#'   when the model was fitted, even names shared with base or stats
+#'   functions, such as `q` or `gamma`. A formula held in a local variable, or
+#'   passed to a helper function as an argument, works; other inputs to the
+#'   fitting call, such as a `family` or `start` object, must still exist
+#'   there. For
+#'   `survival::clogit()`, `survival::coxph()`, and `amt` fits, also set
+#'   `model = TRUE`, and add transformed terms such as `cos(ta_)` to the data
+#'   as columns when the fit comes from `amt::fit_issf()`, which does not keep
+#'   its input data.
 #' @param kernel_inputs A list of class `"multiScaleR_data"` created by
 #'   [kernel_prep()]. It must contain the elements `raw_cov`, `d_list`, `min_D`,
 #'   `max_D`, `unit_conv`, and `kernel`. See [multiScaleR_data-class].
@@ -441,17 +553,30 @@
 #'   covariates, or twice that for `kernel = "expow"`, where the shape values
 #'   follow the sigma values. The `"expow"` layout keeps one shape position per
 #'   optimized covariate, including hard radii, which ignore it; give a finite
-#'   positive placeholder there.
+#'   positive placeholder there. On the refit backend, a supplied `par`
+#'   replaces the automatic start, and the search then runs as with
+#'   `start_strategy = "single"`. Each scaled sigma must lie between
+#'   `min_D / max_D` and 1, and each shape between 0.75 and 50. The refit
+#'   backend warns about a value outside that range and starts the search
+#'   from the nearest bound. The analytic backends stop with an error.
 #' @param start_strategy Character. How to choose starting values when
-#'   `par = NULL`. `"single"` uses one shared default start. `"screen"` runs a
-#'   cheap prescreen of sigma values and a few short searches before the one
-#'   full search (see "Choose starting values" below). The default, `NULL`,
-#'   uses `"screen"` when `kernel_inputs` was prepared with `kernel = "fixed"`
-#'   and the backend is `"refit"` without a `radius_grid`, and `"single"`
-#'   otherwise. Under a fixed kernel every optimized scale is a hard radius,
-#'   and a gradient search cannot leave a single start on that stepped
-#'   likelihood. A refit search that returns its starting values gives a
-#'   warning and records `start_stall` in [diagnostics()].
+#'   `par = NULL`. `"grid"` evaluates the log-likelihood at a coarse grid of
+#'   sigma values, starts from the best one, and searches on the log scale of
+#'   sigma. `"single"` starts every scale at one shared default value and
+#'   searches on the scale of sigma itself, as earlier versions did by
+#'   default. `"screen"` runs a cheap prescreen of sigma values and a few
+#'   short searches before the one full search. "Choose starting values"
+#'   below describes each. The default, `NULL`, uses `"grid"` on the refit
+#'   backend when every optimized scale is a smooth kernel bandwidth and no
+#'   `radius_grid` is given, `"screen"` when `kernel = "fixed"`, and
+#'   `"single"` otherwise, including models that optimize the radius of a
+#'   landscape metric or an unweighted surface metric. Under a fixed kernel
+#'   every optimized scale is a hard radius, and a gradient search cannot
+#'   leave a single start on that stepped likelihood. A refit search that
+#'   returns its starting values gives a warning and records `start_stall` in
+#'   [diagnostics()]. The analytic backends (`"profile_glm"`, `"joint_nb2"`,
+#'   `"joint_mixed"`, `"conditional_logit"`) run their own multi-start search
+#'   and accept only `"single"`; set their starts with `profile_control`.
 #' @param screen_n_sigma Positive integer. Number of log-spaced sigma values
 #'   evaluated per covariate during the prescreen when
 #'   `start_strategy = "screen"`. Default: `5`.
@@ -465,9 +590,12 @@
 #'   Default: `0.5`.
 #' @param n_cores Positive integer. Number of cores for a parallel search
 #'   through `optimParallel`. Default: `NULL` (serial). With
-#'   `start_strategy = "screen"`, the short screening searches also use these
-#'   cores. Parallel searches help most with many covariates or slow model
-#'   fits. When `n_cores > 1`, `multiScale_optim()` checks
+#'   `start_strategy = "grid"`, the grid is also evaluated on these cores, and
+#'   with `start_strategy = "screen"`, the short screening searches also use
+#'   them. Parallel searches help most with many covariates or slow model
+#'   fits. Each worker refits the model once before searching and must
+#'   reproduce the main R session's log-likelihood (see "Speed up the
+#'   search"). When `n_cores > 1`, `multiScale_optim()` checks
 #'   [estimate_multiscale_ram()] and stops before screening or creating
 #'   workers if the requested workers exceed its conservative RAM-based limit.
 #'   Use `n_cores = 1` for a serial search, or rebuild the inputs with
@@ -482,9 +610,11 @@
 #' @param verbose Logical. Print the search status and diagnostic messages to
 #'   the console. Default: `TRUE`.
 #' @param refit_fn Optional function for refitting `fitted_mod` during the
-#'   search. When `NULL` (default), `stats::update()` (or the `unmarked`
-#'   equivalent) is used. Supply one only when the default refit is not enough;
-#'   see "Supply a custom refit function" below.
+#'   search. When `NULL` (default), the model's fitting call is replayed with
+#'   the new data, as `stats::update()` does, in the environment where the
+#'   model was fitted (see `fitted_mod`), and `unmarked` fits use the
+#'   `unmarked` equivalent. Supply one only when the default refit is not
+#'   enough; see "Supply a custom refit function" below.
 #' @param covariate_transform Character. How optimized covariates enter the
 #'   model. `"candidate"` (default) centers and scales the kernel or metric
 #'   values at each candidate scale, so a coefficient describes a change of one
@@ -544,7 +674,9 @@
 #' the weights decline with distance (see [multiScaleR-kernels]). The default
 #' refit backend proposes sigma values (and shape values for `"expow"`),
 #' recomputes the kernel-weighted covariates, refits `fitted_mod`, and keeps
-#' the values that maximize the log-likelihood. Standard errors come from the
+#' the values that maximize the log-likelihood. By default it starts from the
+#' best point of a coarse grid of sigma values and searches on the log scale
+#' of sigma (see "Choose starting values"). Standard errors come from the
 #' Hessian of this outer search. Hard-radius covariates have no Hessian
 #' standard error because their likelihood changes in steps. Profile
 #' likelihood intervals are available with `summary(fit, profile = TRUE)` or
@@ -555,10 +687,12 @@
 #'
 #' `multiScale_optim()` prints a warning, and records a code in
 #' `warn_message`, in three situations:
-#' * **The scale approaches `max_D`.** The estimate is near or beyond the
-#'   search extent, so the true scale may be larger. Rebuild the inputs with
-#'   [kernel_prep()] using at least the suggested `max_D`, which is also stored
-#'   in `fit$next_run$max_D`, and refit.
+#' * **The scale is more than half of `max_D`.** For a named covariate, the
+#'   distance holding 90% of the kernel weight along a line (or the hard
+#'   radius) exceeds `max_D / 2`. Cells beyond `max_D` are not used, so the
+#'   estimate may depend on `max_D`. Rebuild the inputs with [kernel_prep()]
+#'   using at least the suggested `max_D`, which is also stored in
+#'   `fit$next_run$max_D`, refit, and check that the estimate is stable.
 #' * **A sigma standard error is at least half its estimate.** The scale is
 #'   poorly determined. Assess whether the covariate is meaningful in your
 #'   analysis and interpret it with caution.
@@ -571,38 +705,55 @@
 #'
 #' # Choose starting values
 #'
-#' With `start_strategy = "screen"` and `par = NULL`, `multiScale_optim()`
-#' first scouts the sigma range with one-dimensional, log-spaced scans of each
-#' covariate. It then tests a few jittered starts with short searches that skip
-#' the Hessian. The marginal scans are serial, but the short searches use
-#' `n_cores` when you request a parallel search. Screening only chooses one
-#' starting vector for the single full search. On Windows those parallel
-#' screening searches use PSOCK workers, so the serialization advice under
-#' "Speed up the search" applies to them too. Call `set.seed()` before
-#' `multiScale_optim()` for reproducible screened starts.
+#' By default (`start_strategy = "grid"` and `par = NULL`), the refit backend
+#' first evaluates the log-likelihood at a coarse log-spaced grid of sigma
+#' values between `min_D` and `max_D`: 7 values for one scale, 5 per scale for
+#' two or three, and a scan of 7 values per scale for four or more. The search
+#' starts from the best of these points, works on the logarithm of sigma, and
+#' limits its first step so that no sigma changes by more than about 35%.
+#' `diagnostics(fit)$start_grid` stores the grid and its log-likelihoods, which
+#' also show whether other parts of the sigma range fit nearly as well. In a
+#' simulation with one or two Gaussian scales, a single start ended more than
+#' 0.5 log-likelihood units below the best optimum in 5.4% of fits and the grid
+#' start in 0.9%, with about the same number of refits.
+#'
+#' `start_strategy = "single"` starts every scale at 0.275 times `max_D` and
+#' searches on sigma itself, as does a supplied `par`. Models that optimize the
+#' radius of a landscape metric or an unweighted surface metric keep this
+#' single start by default, because their stepped likelihood does not suit the
+#' grid. Request `start_strategy = "screen"` there when two runs disagree.
+#' Screening scans each covariate's sigma range and tests a few jittered starts
+#' with short searches (on `n_cores` workers when requested) to choose one
+#' starting vector. Call `set.seed()` first for reproducible screened starts.
 #'
 #' To continue from an earlier fit, rebuild the inputs with `fit$next_run$max_D`
-#' and pass `fit$next_run$start_par` as `par`. Those starts are scaled to that
-#' `max_D`.
+#' and pass `fit$next_run$start_par` as `par`.
 #'
 #' # Speed up the search
 #'
-#' When [kernel_prep()] was run with `bin = TRUE` (the default),
-#' kernel-weighted covariates are computed from precomputed distance-binned
-#' summaries instead of every buffer cell at each evaluation. The cost of an
-#' evaluation then no longer depends on `max_D`, which usually speeds the
-#' search by an order of magnitude or more for large buffers, with a
-#' negligible binning approximation. Inputs created with
-#' `store_cell_data = FALSE` (lean mode) carry only the binned summaries; they
-#' still optimize, profile, and refit normally. Landscape-metric covariates
-#' always use the exact per-cell path and so need the cell-level data.
+#' With `bin = TRUE` in [kernel_prep()] (the default), kernel-weighted
+#' covariates come from distance-binned summaries, so an evaluation no longer
+#' depends on `max_D`, which usually speeds the search by an order of magnitude
+#' for large buffers. Lean inputs (`store_cell_data = FALSE`) carry only those
+#' summaries and still optimize, profile, and refit normally. Landscape-metric
+#' covariates need the cell-level data.
 #'
-#' For a parallel search, fit the starting model with fully
-#' namespace-qualified functions so that its call serializes cleanly to the
-#' workers. For example, fit a negative binomial model as
-#' `fitted_mod <- MASS::glm.nb(y ~ x, data = df)` rather than relying on an
-#' attached package.
+#' A parallel search sends each worker one copy of the data its refits need,
+#' and every worker refits the model once before the search starts.
+#' `multiScale_optim()` stops if a worker fails or disagrees with the main R
+#' session. PSOCK workers, always used on Windows, start without the objects in
+#' your R session, so the model's fitting call must not name them. Write such
+#' inputs into the call, for example
+#' `eval(bquote(glmmTMB::glmmTMB(.(fml), data = md, family = .(fam))))`, use
+#' namespace-qualified functions such as `MASS::glm.nb()`, or use
+#' `n_cores = 1`.
 #'
+#' Leave some processors idle when you refit `glmmTMB` models. On a Windows
+#' laptop with 20 logical processors, `glmmTMB` refits ran 5 to 300 times
+#' slower once every logical processor was busy, against about twice as slow
+#' for `glm()`. Keep `n_cores`, plus any other R jobs, below
+#' `parallel::detectCores()`. [estimate_multiscale_ram()] reports a CPU-based
+#' limit in `max_cores_by_cpu`.
 #' # Fit unmarked models with repeated sites
 #'
 #' When the rows of an `unmarked` model repeat spatial sites, for example a
@@ -647,12 +798,13 @@
 #'
 #' # Supply a custom refit function
 #'
-#' By default, `multiScale_optim()` refits the model with `stats::update()`
-#' (standard models) or the `unmarked` equivalent. When that is not enough,
-#' supply `refit_fn`. The function must accept the arguments `model`, `data`,
-#' and `context`, and return a fitted model whose log-likelihood
-#' `stats::logLik()` or `insight::get_loglikelihood()` can extract. A minimal
-#' refit function:
+#' By default, `multiScale_optim()` refits standard models by replaying their
+#' fitting call with the new data, as `stats::update()` does, in the
+#' environment where the model was fitted, and refits `unmarked` models with
+#' the `unmarked` equivalent. When that is not enough, supply `refit_fn`. The
+#' function must accept the arguments `model`, `data`, and `context`, and
+#' return a fitted model whose log-likelihood `stats::logLik()` or
+#' `insight::get_loglikelihood()` can extract. A minimal refit function:
 #'
 #' ```r
 #' refit_fn <- function(model, data, context) {
@@ -660,13 +812,19 @@
 #' }
 #' ```
 #'
-#' For models that need their call rebuilt explicitly:
+#' Do not use this form for `lme4` fits. Their `update()` method looks for
+#' `data` in the formula's environment first, so a workspace object named
+#' `data` would replace the new data. For those fits, and for models that need
+#' their call rebuilt explicitly, evaluate the call in the formula's
+#' environment with the new data bound, so that names in the call find the
+#' objects they found when the model was fitted:
 #'
 #' ```r
 #' refit_fn <- function(model, data, context) {
-#'   call <- model$call
+#'   call <- stats::getCall(model)
 #'   call$data <- quote(data)
-#'   eval(call, envir = list(data = data), enclos = parent.frame())
+#'   eval(call, envir = list(data = data),
+#'        enclos = environment(stats::formula(model)))
 #' }
 #' ```
 #'
@@ -676,23 +834,18 @@
 #'
 #' The function receives `context$return_model = FALSE` for scalar objective
 #' evaluations and `TRUE` when a fitted model is wanted, including the final
-#' refit at the selected scales. For supported `unmarked` models, you can skip
-#' the intermediate Hessian calculations while keeping the original model's
-#' uncertainty settings whenever a fitted model is returned:
+#' refit at the selected scales. Use the flag to skip work that only a
+#' returned model needs, such as coefficient standard errors.
 #'
-#' ```r
-#' refit_unmarked <- function(model, data, context) {
-#'   if (identical(context$return_model, FALSE))
-#'     unmarked::update(model, data = data, se = FALSE)
-#'   else
-#'     unmarked::update(model, data = data)
-#' }
-#' ```
-#'
-#' This changes neither the coefficient starts nor the model's likelihood. It
-#' does not add uncertainty for the kernel scales or override an original
-#' `se = FALSE` setting. Verify this behavior for your model class before you
-#' rely on a custom refit function.
+#' The default `unmarked` refit already does this. When the fitting function
+#' has an `se` argument, as `occu()`, `pcount()`, and `gdistremoval()` do,
+#' objective evaluations refit with `se = FALSE`, so `unmarked` skips the
+#' Hessian it computes after its optimizer converges. The estimates and
+#' log-likelihood are unchanged, and each objective refit of an N-mixture or
+#' distance-removal model takes about a quarter less time. Returned models,
+#' including the final one, keep the original model's `se` setting. A
+#' custom `refit_fn` replaces this default, so apply the same rule there if
+#' you want the saving.
 #'
 #' # Fit wrapper model objects
 #'
@@ -861,15 +1014,19 @@ multiScale_optim <- function(fitted_mod,
     stop("`fitted_mod` must be a fitted model object.")
   }
   user_supplied_par <- !is.null(par)
-  # A fixed kernel makes every optimized scale a hard radius. Its likelihood
-  # changes in steps, so a gradient search cannot leave a single start. Screen
-  # starting values by default in that case. An explicit choice always wins,
-  # and a radius grid keeps its own exhaustive search.
+  # The refit backend starts smooth kernels from the best point of a coarse
+  # grid and searches on log(sigma) (see R/refit_start_grid.R). A fixed kernel
+  # makes every optimized scale a hard radius. Its likelihood changes in
+  # steps, so a gradient search cannot leave a start; screen starting values
+  # by default in that case. An explicit choice always wins, a radius grid
+  # keeps its own exhaustive search, and the analytic backends run their own
+  # multi-start searches. A default grid start falls back to "single" below
+  # when the model optimizes a hard radius.
+  strategy_by_default <- is.null(start_strategy)
   if (is.null(start_strategy))
-    start_strategy <- if (identical(kernel_inputs$kernel, "fixed") &&
-                          backend == "refit" && is.null(radius_grid))
-      "screen" else "single"
-  start_strategy <- match.arg(start_strategy, c("single", "screen"))
+    start_strategy <- if (backend != "refit" || !is.null(radius_grid)) "single" else
+      if (identical(kernel_inputs$kernel, "fixed")) "screen" else "grid"
+  start_strategy <- match.arg(start_strategy, c("single", "screen", "grid"))
   validate_scalar_logical(PSOCK, "PSOCK")
   validate_scalar_logical(verbose, "verbose")
   validate_scalar_numeric(screen_n_sigma,
@@ -1067,12 +1224,26 @@ multiScale_optim <- function(fitted_mod,
                                    resolution = kernel_inputs$resolution,
                                    n_cols = kernel_inputs$n_cols,
                                    binned = kernel_inputs$binned,
-                                   d_list = kernel_inputs$d_list)
+                                   d_list = kernel_inputs$d_list,
+                                   surface_binned = kernel_inputs$surface_binned)
   if (covariate_transform == "raw") opt_context$covariate_transform <- "raw"
 
   if(kernel_inputs$kernel == 'expow'){
     lwr <- c(lwr, rep(0.75, n_covs))
     uppr <- c(uppr, rep(50, n_covs))
+  }
+
+  # Warn about a supplied start outside the search box. Hard radii ignore
+  # their exponential-power shape placeholder, so it is not checked.
+  if (user_supplied_par) {
+    par_vars <- rep(r_vars, length.out = length(par))
+    is_shape <- seq_along(par) > n_covs
+    ignored <- is_shape & par_vars %in% .msr_hard_radius_covariates(
+      kernel_inputs$scale_vars, kernel_inputs$kernel, r_vars)
+    .msr_par_range_warning(
+      par = par[!ignored], lower = lwr[!ignored], upper = uppr[!ignored],
+      labels = ifelse(is_shape, paste0("shape of ", par_vars), par_vars)[!ignored],
+      is_shape = is_shape[!ignored], unit_conv = kernel_inputs$unit_conv)
   }
   # if(kernel_inputs$kernel == 'expow'){
   #   lwr <- sqrt(c(lwr, rep(0.75, n_covs)))
@@ -1094,6 +1265,21 @@ multiScale_optim <- function(fitted_mod,
     # par <- c(par, sqrt(rep(2, n_covs)))
   }
 
+  # Probe the refit once before screening or searching. When the model's call
+  # cannot be replayed at all (for example it names an object that no longer
+  # exists), every candidate would fail and the error would surface only
+  # after the whole search. Numerical failures at this one scale are not
+  # fatal here. Parallel workers are later checked against this value at the
+  # same parameters (.msr_prepare_workers()).
+  probe_par <- par
+  probe_value <- NULL
+  if (is.null(radius_grid)) {
+    probe_value <- kernel_scale_fn(par = par, d_list = kernel_inputs$d_list,
+      cov_df = kernel_inputs$raw_cov, kernel = kernel_inputs$kernel,
+      fitted_mod = fitted_mod, join_by = join_by,
+      opt_context = utils::modifyList(opt_context, list(stop_on_lookup_error = TRUE)))
+  }
+
   if (!user_supplied_par && identical(start_strategy, "screen")) {
     par <- .msr_prescreen_start(
       par = par,
@@ -1110,8 +1296,49 @@ multiScale_optim <- function(fitted_mod,
       screen_jitter_sd = screen_jitter_sd,
       n_cores = n_cores,
       PSOCK = PSOCK,
-      verbose = verbose
+      verbose = verbose,
+      probe_value = probe_value
     )
+  }
+
+  # Grid strategy (the default for smooth kernels; R/refit_start_grid.R):
+  # start from the best point of a coarse log-spaced grid of scales, or, with
+  # more than .msr_grid_max_covs scales, from 7-value scans of each sigma in
+  # turn, then search on log(sigma) with a limited first step. The grid is
+  # evaluated below, on the workers when the search runs in parallel. It was
+  # checked on smooth kernel bandwidths only: a hard radius (a landscape
+  # metric or an unweighted surface metric) has a stepped likelihood, and in
+  # one vignette example a grid start ended below the single start there. A
+  # model that optimizes a hard radius therefore keeps the single start unless
+  # the grid is requested.
+  if (strategy_by_default && identical(start_strategy, "grid") &&
+      length(.msr_hard_radius_covariates(kernel_inputs$scale_vars,
+                                         kernel_inputs$kernel, r_vars)))
+    start_strategy <- "single"
+  use_grid <- !user_supplied_par && identical(start_strategy, "grid") &&
+    is.null(radius_grid)
+  start_grid <- NULL
+  start_value <- probe_value
+  grid_candidates <- NULL
+  if (use_grid && n_covs > .msr_grid_max_covs) {
+    if (isTRUE(verbose))
+      cat(sprintf("Choosing a start from 7-value scans of each of %d scales.\n", n_covs))
+    par <- .msr_prescreen_start(par = par, n_covs = n_covs, lwr = lwr, uppr = uppr,
+      fitted_mod = fitted_mod, kernel_inputs = kernel_inputs, join_by = join_by,
+      opt_context = opt_context, screen_n_sigma = 7, screen_n_jitter = 0,
+      screen_maxit = 1, screen_jitter_sd = 0, n_cores = NULL, PSOCK = PSOCK,
+      verbose = FALSE)
+    start_value <- NULL
+    start_grid <- list(code = "start_grid", triggered = FALSE, method = "scan",
+                       points = 7L * n_covs,
+                       start = stats::setNames(par[seq_len(n_covs)] *
+                                                 kernel_inputs$unit_conv, r_vars),
+                       grid = NULL)
+  } else if (use_grid) {
+    grid_candidates <- .msr_start_grid(lwr, uppr, n_covs, par)
+    if (isTRUE(verbose))
+      cat(sprintf("Choosing the start from a coarse grid of %d sigma points.\n",
+                  nrow(grid_candidates)))
   }
 
   opt_results <- data.frame()
@@ -1140,24 +1367,52 @@ multiScale_optim <- function(fitted_mod,
     opt_results <- tryCatch({
       setDefaultCluster(cl = cl)
       cluster_prep(fitted_mod, cl)
-      try(
-        optimParallel(
-          par = par,
-          fn = kernel_scale_fn,
-          hessian = TRUE,
-          lower = lwr,
-          upper = uppr,
-          fitted_mod = fitted_mod,
-          d_list = kernel_inputs$d_list,
-          cov_df = kernel_inputs$raw_cov,
-          kernel = kernel_inputs$kernel,
-          join_by = join_by,
-          opt_context = opt_context,
-          control = list(maxit = 1000),
-          parallel = list(forward = FALSE, loginfo = TRUE)
-        ),
-        silent = TRUE
-      )
+      # Store the objective's data on each worker once and check that every
+      # worker reproduces the main session's value at the probed start. The
+      # objective sent to optimParallel() then takes only `par`, so nothing
+      # large passes through optimParallel()'s `...`.
+      .msr_prepare_workers(cl,
+                           payload = .msr_worker_payload(kernel_inputs,
+                                                         join_by, opt_context),
+                           probe_par = probe_par,
+                           probe_value = probe_value)
+      if (use_grid) {
+        # The grid, the start gradient, and the Hessian's finite differences
+        # are evaluated on the workers. The assignments below land in this
+        # function's frame.
+        evaluate <- function(points) .msr_parallel_values(cl, points)
+        if (!is.null(grid_candidates)) {
+          chosen <- .msr_choose_grid_start(grid_candidates, evaluate, par,
+                                           probe_value, kernel_inputs$unit_conv,
+                                           r_vars)
+          par <- chosen$par
+          start_value <- chosen$value
+          start_grid <- chosen$diagnostic
+        }
+        try(
+          .msr_log_search(par, start_value, evaluate,
+            search = function(u0, fn, lower, upper, control)
+              optimParallel(par = u0, fn = .msr_worker_objective_log,
+                            n_log = n_covs, lower = lower, upper = upper,
+                            control = control,
+                            parallel = list(forward = FALSE, loginfo = TRUE)),
+            lower = lwr, upper = uppr, n_log = n_covs),
+          silent = TRUE
+        )
+      } else {
+        try(
+          optimParallel(
+            par = par,
+            fn = .msr_worker_objective,
+            hessian = TRUE,
+            lower = lwr,
+            upper = uppr,
+            control = list(maxit = 1000),
+            parallel = list(forward = FALSE, loginfo = TRUE)
+          ),
+          silent = TRUE
+        )
+      }
     }, finally = {
       setDefaultCluster(cl = NULL)
       .msr_stop_cluster(cl)
@@ -1182,6 +1437,34 @@ multiScale_optim <- function(fitted_mod,
       stop("Parallel optimization failed due to an unknown error.", call. = FALSE)
     }
 
+  } else if (use_grid) {
+    ## Grid start, then the log-scale search (serial)
+    if (!is.null(grid_candidates)) {
+      # A grid point whose refit fails or errors scores Inf and never wins.
+      chosen <- .msr_choose_grid_start(
+        grid_candidates,
+        function(points) vapply(points, .msr_objective_value, numeric(1),
+                                fitted_mod = fitted_mod,
+                                kernel_inputs = kernel_inputs,
+                                join_by = join_by, opt_context = opt_context),
+        par, probe_value, kernel_inputs$unit_conv, r_vars)
+      par <- chosen$par
+      start_value <- chosen$value
+      start_grid <- chosen$diagnostic
+    }
+    evaluate <- function(points)
+      vapply(points, function(p) kernel_scale_fn(
+        par = p, d_list = kernel_inputs$d_list, cov_df = kernel_inputs$raw_cov,
+        kernel = kernel_inputs$kernel, fitted_mod = fitted_mod,
+        join_by = join_by, opt_context = opt_context), numeric(1))
+    opt_results <- try(
+      .msr_log_search(par, start_value, evaluate,
+        search = function(u0, fn, lower, upper, control)
+          optim(par = u0, fn = fn, method = "L-BFGS-B", lower = lower,
+                upper = upper, control = control),
+        lower = lwr, upper = uppr, n_log = n_covs),
+      silent = TRUE
+    )
   } else {
     ## Standard (non-parallel) optimization
     opt_results <- try(
@@ -1202,6 +1485,9 @@ multiScale_optim <- function(fitted_mod,
       ),
       silent = TRUE
     )
+  }
+
+  if (!use_parallel && is.null(radius_grid)) {
 
     ## Handle standard optimization errors
     if (inherits(opt_results, "try-error")) {
@@ -1247,7 +1533,25 @@ multiScale_optim <- function(fitted_mod,
         if (kernel_inputs$kernel == "expow") rep(1, n_covs)))
     if (!is.null(radius_grid) && any(active))
       uncertainty$diagnostic$uncertainty <- "outer_refit_wald_conditional_on_selected_hard_radii"
-    if (identical(uncertainty$diagnostic$status, "hessian_includes_failed_refit"))
+    # A search that never left its start reports the starts as estimates.
+    # Check before the Hessian warning, whose "estimates stand" would be wrong
+    # after a stall. The status here is the curvature result, before any
+    # bound rewrite.
+    start_stall <- .msr_start_stall_diagnostic(
+      opt_results = opt_results,
+      start = par,
+      lower = lwr,
+      upper = uppr,
+      unit_conv = kernel_inputs$unit_conv,
+      covariates = r_vars,
+      hard_only = all(r_vars %in% hard_radius),
+      screened = !user_supplied_par && identical(start_strategy, "screen"),
+      default_start = !user_supplied_par && identical(start_strategy, "single"),
+      grid = use_grid,
+      curvature_status = uncertainty$diagnostic$status
+    )
+    if (is.null(start_stall) &&
+        identical(uncertainty$diagnostic$status, "hessian_includes_failed_refit"))
       warning("A model refit near the estimated scales failed while the Hessian was ",
               "computed, so Wald standard errors for the scales are withheld. The ",
               "estimates stand, but the likelihood near them is fragile. See ",
@@ -1258,7 +1562,10 @@ multiScale_optim <- function(fitted_mod,
         if (kernel_inputs$kernel == "expow") rep(1, n_covs)),
       c(paste0("sigma:", r_vars),
         if (kernel_inputs$kernel == "expow") paste0("shape:", r_vars)))
-    uncertainty <- .msr_refit_bound_uncertainty(uncertainty, bounds)
+    uncertainty <- .msr_refit_bound_uncertainty(uncertainty, bounds,
+      opt_results$hessian_unscale,
+      c(rep(kernel_inputs$unit_conv, n_covs),
+        if (kernel_inputs$kernel == "expow") rep(1, n_covs)))
     res <- uncertainty$SE
 
     scale_est <- data.frame(Mean = opt_results$par_unscale[1:n_covs],
@@ -1318,6 +1625,7 @@ multiScale_optim <- function(fitted_mod,
 
     out$diagnostics$refit_hessian <- uncertainty$diagnostic
     if (!is.null(radius_grid)) out$diagnostics$radius_profile <- radius_profile
+    if (!is.null(start_grid)) out$diagnostics$start_grid <- start_grid
     if (isTRUE(verbose)) .msr_print_refit_bounds(out$diagnostics)
     class(out) <- 'multiScaleR'
 
@@ -1354,18 +1662,7 @@ multiScale_optim <- function(fitted_mod,
       ), call. = FALSE)
     }
 
-    # A search that never left its start reports the starts as estimates.
-    start_stall <- .msr_start_stall_diagnostic(
-      opt_results = opt_results,
-      start = par,
-      lower = lwr,
-      upper = uppr,
-      unit_conv = kernel_inputs$unit_conv,
-      covariates = r_vars,
-      hard_only = all(r_vars %in% hard_radius),
-      screened = !user_supplied_par && identical(start_strategy, "screen"),
-      default_start = !user_supplied_par && identical(start_strategy, "single")
-    )
+    # The stall check ran with the Hessian above; warn in the original order.
     if (!is.null(start_stall)) {
       out$diagnostics$start_stall <- start_stall
       warning(start_stall$message, call. = FALSE)
@@ -1373,9 +1670,8 @@ multiScale_optim <- function(fitted_mod,
 
     if (isTRUE(max_dist_diag$triggered)) {
       out$warn_message <- c(out$warn_message, 1)
-      if (isTRUE(verbose)) cat(red("\n WARNING!!!\n",
-              "The estimated scale of effect approaches or exceeds the current search extent.\n",
-              "Consider increasing " %+% blue$bold("max_D") %+% " in `kernel_prep` to >="  %+% green$bold(max_dist_diag$suggested_max_D) %+% " to ensure accurate estimation of scale.\n\n"))
+      # Same text as print() and summary(), which names the covariates.
+      if (isTRUE(verbose)) .msr_cat_max_distance_warning(out$diagnostics)
     }
 
     smooth_scale <- scale_est[!rownames(scale_est) %in% hard_radius, , drop = FALSE]

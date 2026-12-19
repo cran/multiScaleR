@@ -44,7 +44,19 @@ metrics.
 \item \code{binned}: when \code{bin = TRUE}, a list of distance-binned summaries
 (representative bin distances and value and count matrices for each
 covariate) that speed up the search. \code{NULL} when \code{bin = FALSE} or when no
-covariate is a kernel-weighted mean.
+covariate is a kernel-weighted mean. With \code{bin_domain = "envelope"} it
+also holds \code{domain} and \code{breaks} (the bin edges, in distances divided by
+\code{unit_conv}), \code{dsum} and \code{dcnt} (each point's sum of cell distances and
+integer count of cells in each bin, points by bins), and \code{start} (each
+point's unscaled kernel means at the starting scales, points by binned
+covariates). Cross-validation uses them to rebuild training-only bins
+without the cells.
+\item \code{surface_binned}: when \code{bin = TRUE}, linearly binned power sums for
+kernel-weighted surface metrics (\code{surface_var(weighted = TRUE)} with
+\code{"sq"}, \code{"ssk"}, or \code{"sku"}) that speed up the refit search. Each cell's
+centered value powers are split between the two nearest distance nodes.
+\code{NULL} when \code{bin = FALSE}, when \code{kernel = "fixed"}, or when no covariate is
+such a metric. The cell-level data stay stored.
 \item \code{cell_data_stored}: \code{FALSE} only in lean mode
 (\code{store_cell_data = FALSE}), when \code{d_list} and \code{raw_cov} were dropped.
 \item \code{scl_params}: named list with \code{mean} and \code{sd}, the centering and scaling
@@ -55,8 +67,10 @@ each point.
 
 Lean mode keeps only the binned summaries. It works only when every
 covariate is a kernel-weighted mean, because landscape and surface metrics
-need the cell-level data. Printing the object reports the number of points
-and covariates, the kernel, the binning, and the distance bounds.
+need the cell-level data. A lean object can be cross-validated only when it
+was prepared with \code{bin_domain = "envelope"}. Printing the object reports
+the number of points and covariates, the kernel, the binning, and the
+distance bounds.
 }
 
 \examples{
